@@ -1,7 +1,7 @@
 ---
 name: atlas-flows
 description: "Use when mapping every flow in a repo. Build an Atlas map."
-version: 1.0.0
+version: 1.1.0
 author: Eric Weng
 license: MIT
 metadata:
@@ -38,12 +38,27 @@ The output file **contains the source code** (and every commit's diff unless `--
 
 ## Steps
 
+Steps 1 and 2–3 don't depend on each other: start the Atlas map, and list and group the entry points
+while it builds. Only the table and service names in `groups.json` wait for the map.
+
 ### 1. Atlas map of the repo
 Clone Atlas (MIT, https://github.com/papapitufo/atlas; tested at commit `1c027e4`) and build the map
 in a **copy** of the repo with Atlas's skill (`claude --plugin-dir <atlas clone>`, then `/atlas local`),
 which writes `<repo>/.atlas/model.json`. Set `"publish": false`. For a database, fold migrations into
 one schema snapshot (`scripts/fold_pg_schema.py`) and exclude the migrations folder (see
 code-trace-reading's `references/interactive-map-tools.md`, "Cleaning up an Atlas map").
+
+**Big repo (a few hundred files or more): write the model by area, in parallel.** One agent writes only
+the top two levels as `<repo>/.atlas/skeleton.json` (a normal Atlas model; each container a worker
+should fill in gets `"area": true` and `"paths"` claiming its files; 0 unplaced). Then:
+```bash
+python scripts/atlas_areas.py split --atlas <atlas clone> --skeleton <repo>/.atlas/skeleton.json --work <areas>
+# one worker per area: "Read <areas>/AREA.md and follow it exactly. Your area is <a>. Write <areas>/<a>.json."
+python scripts/atlas_areas.py merge --atlas <atlas clone> --skeleton <repo>/.atlas/skeleton.json --work <areas>
+```
+Each worker's gate is `atlas_areas.py check ... <a>` (files stay in their area, nothing unplaced, no
+empty groups, Atlas's word limits, a note for every file without an opening comment). `merge` builds
+all areas together, checks again and writes `model.json`. Small repos: one agent is quicker.
 
 ### 2. List every entry point
 ```bash
@@ -57,7 +72,7 @@ caller are findings in themselves. Other frameworks: add a lister; don't hand-ty
 
 ### 3. Group them
 ```bash
-python scripts/make_groups.py --flows <flows> --atlas-html <repo>/.atlas/atlas.html
+python scripts/make_groups.py --flows <flows> [--atlas-html <repo>/.atlas/atlas.html] [--split-full]
 ```
 One group per route file (small files pooled into `other`, big ones split). Then edit `groups.json`:
 - `"full"` per group: the main flows that get the full six-step trace (aim for ~10 in total; ask the
@@ -65,35 +80,59 @@ One group per route file (small files pooled into `other`, big ones split). Then
 - `"_areas"`: a readable title per group.
 - Check `_outside` (from the map's external boxes) names every service a flow can end in.
 
-### 4. Trace them, in parallel
+Without `--atlas-html` (map still building) the names are marked as waiting; run it again with
+`--atlas-html` once the map is done. Reruns keep hand-edited groups (`--regroup` starts over).
+`--split-full` (after picking the full flows) gives every full flow its own group `<group>--<flow>`,
+filed under its area on the map, so one heavy group doesn't set the finish time. Use it whenever
+there are full flows.
+
+### 4. Trace them, then review them, in parallel
 ```bash
 python scripts/make_brief.py --repo <repo> --flows <flows> --app "a web app called X" --notes notes.md
 ```
 `notes.md` carries what a worker can't guess: which store is production (vs test doubles), where SQL
-functions live, what the auth gate is. Then one worker per group, each told: "Read `<flows>/BRIEF.md`
-and follow it exactly. Your group is `<g>`. Write `<flows>/<g>.json`." Use whatever fan-out the
-setting allows: in a Kanban-guarded project thread that means one card per group for the project's
-worker (`--workspace dir:<flows>`, the gate command in the card, notify-subscribe the thread); elsewhere
-`delegate_task` or background `claude -p`. ~70 entry points took six workers about five minutes each.
-Each worker must finish with `verify.py <group>` printing OK; read their completion notes for findings
-(unused routes, missing tests, likely bugs) and pass those on.
+functions live, what the auth gate is. It writes two briefs:
+- **Tracer**, one per group: "Read `<flows>/BRIEF.md` and follow it exactly. Your group is `<g>`. Write
+  `<flows>/<g>.json`." Gate: `verify.py <g>` prints OK.
+- **Reviewer**, one per group, started as soon as that group's tracer passes (not when all are done):
+  "Read `<flows>/REVIEW.md` and follow it exactly. Your group is `<g>`." It reads every trace against
+  the code, fixes wrong `does` sentences and ends in place, and records `ok` / `fixed` / `flagged` per
+  trace. Gate: `review.py check <g>` prints `reviewed`.
+
+Fan-out, whichever the setting allows:
+- Where agents may be launched: `python scripts/run_workers.py --flows <flows> --repo <repo> --review
+  --launcher 'claude -p {prompt} --permission-mode acceptEdits --add-dir <repo> --allowedTools "Read,Grep,Glob,Bash,Write,Edit"'`.
+  Biggest groups first, reviewer as each tracer passes, one retry told what's still wrong, timings in
+  `<flows>/run.json`. Safe to rerun (finished groups are skipped).
+- In a Kanban-guarded project thread (launching agents is refused there): one tracer card per group
+  for the project's worker (`--workspace dir:<flows>`, the gate in the body), and one reviewer card per
+  group created with `--parent <its tracer card>` so it starts the moment that tracer is done.
+  Notify-subscribe the thread.
+
+On botco (~70 entry points): tracers took 2–6 min each, reviewers 2–2.5 min; a reviewer fixed 2 of
+12 traces and flagged 1. Read their completion notes for findings (unused routes, missing tests,
+likely bugs) and pass them on.
 
 ### 5. Check the traces yourself
 ```bash
 python scripts/verify.py --flows <flows> --repo <repo> all
+python scripts/review.py --flows <flows> --repo <repo> check all
 ```
-It proves every step's `text` is really on that line of that file, every entry point is covered,
-every full flow exists, and every table/service named is real. It cannot prove the plain-words `does`
-is right: read at least one full flow end to end against the code, and spot-check a few more. Say how
-many you read when you report.
+`verify.py` proves every step's `text` is really on that line of that file, every entry point is
+covered, every full flow exists, and every table/service named is real. `review.py check` proves each
+trace has a second reader's verdict made on its current text, and counts what the reviewers changed.
+Neither proves the sentences are right: read at least one full flow end to end against the code
+yourself, plus every `flagged` note. Say how many you read when you report.
 
 ### 6. Build the files
 ```bash
-python scripts/build_map.py --atlas <atlas clone> --repo <repo> --flows <flows> --out <dir> --name <name>
+python scripts/build_map.py --atlas <atlas clone> --repo <repo> --flows <flows> --out <dir> --name <name> [--require-review]
 ```
 Writes `<name>.html` (search only) and `<name>-flows.html`. `--no-history` leaves out the commit
 timeline and its diffs (use it when the recipient must not get history). Groups that fail `verify.py`
-are left out and listed, never shipped half-checked. Ship both files when the owner is still deciding.
+are left out and listed, never shipped half-checked; `--require-review` also leaves out groups
+without a review. The flow panel shows each trace's verdict ("Checked/Corrected/Flagged by a second
+reader") and the Flows list marks flagged ones. Ship both files when the owner is still deciding.
 
 ### 7. Check it in a browser
 ```bash
@@ -107,6 +146,7 @@ flow plays and every step shows the line it quotes, no page errors. Look at the 
 - **Flows** button: every flow, main ones first. A flow numbers its boxes, marks "ends here" on the
   tables and services, lists the steps in plain words; Next/Back or arrow keys walk it, and the map
   follows. Full flows add the test's contract, one failure path, and what was skipped.
+- Each flow shows whether a second reader checked, corrected or flagged it.
 - **Code panel**: any file's code, what it uses and what uses it, and the flows that pass through it.
 - Right-click a box: "View the code".
 
@@ -122,3 +162,14 @@ flow plays and every step shows the line it quotes, no page errors. Look at the 
   read 3.12 code (`def f[T]`) and stops with that message; use the project's Python.
 - A fresh Playwright install needs `npx playwright install chromium` once, or every browser check fails.
 - Write outputs outside the repo copy. Don't commit maps, flows or briefs of private code to the repo.
+- In a Kanban-guarded thread, launching agents is refused on purpose, including through `run_workers.py`
+  or a launcher held in a shell variable. Use cards there; never route around the guard.
+- `--split-full` adds agent time (each worker reads the code again): on botco a 13-entry group went
+  from 359 s to 308 s wall but 562 s of worker time, with the short traces as the new long pole.
+- A reviewer edit after `review.py stamp` makes that trace show as not reviewed (its fingerprint
+  changed); stamp again after any fix. Editing `<g>.json` by hand later has the same effect, on purpose.
+- `make_groups.py` used to rebuild groups on every run; it now keeps `groups.json`'s groups. Pass
+  `--regroup` to start over from `entries.json` (hand-made groups are lost; full flows of groups whose
+  names survive are kept, the rest are listed in a warning).
+- `atlas_areas.py` builds with `--no-history --no-source` into `<work>/.build/`; it never writes the
+  repo's `.atlas/` until `merge` (which writes `model.json` next to the skeleton unless `--out`).
