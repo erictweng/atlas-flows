@@ -1,0 +1,72 @@
+#find{position:fixed;left:16px;top:16px;z-index:18;width:min(440px,calc(100vw - 32px))}
+#findI{width:100%;height:42px;padding:0 14px;border-radius:10px;border:1px solid color-mix(in srgb,var(--line) 35%,transparent);background:var(--card);color:var(--ink);font:500 15px Inter,sans-serif;box-shadow:0 4px 16px rgb(0 0 0/.08)}
+#findI:focus{outline:2px solid var(--ink);outline-offset:1px}
+#findI::placeholder{color:var(--mute)}
+#findR{display:none;margin-top:6px;max-height:min(620px,calc(100vh - 150px));overflow:auto;background:var(--card);border:1px solid color-mix(in srgb,var(--line) 25%,transparent);border-radius:10px;padding:4px;box-shadow:0 10px 36px rgb(0 0 0/.2)}
+#findR.on{display:block}
+#findR .h{display:flex;justify-content:space-between;font:600 12px "Space Grotesk",Inter,sans-serif;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;padding:10px 10px 4px}
+#findR .h span{font-weight:500;text-transform:none;letter-spacing:0}
+#findR .f{display:flex;justify-content:space-between;gap:8px;font:12px ui-monospace,Menlo,monospace;color:var(--mute);padding:8px 10px 2px;overflow-wrap:anywhere}
+#findR .none{padding:14px 12px;color:var(--mute);font-size:14px}
+#findR button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:6px;padding:7px 10px;color:var(--ink);font:14px Inter,sans-serif;cursor:pointer}
+#findR button:hover,#findR button.cur{background:color-mix(in srgb,var(--tint) 9%,transparent)}
+#findR button b{font-weight:600;margin-right:8px}
+#findR button i{font-style:normal;font-size:12px;color:var(--mute)}
+#findR button small{display:block;font-size:12px;color:var(--mute);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#findR button em{font-style:normal;font-weight:600;color:var(--acc)}
+#findR button code{display:block;font:12px/1.45 ui-monospace,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#findR u,#codeB u{text-decoration:none;color:var(--mute);display:inline-block;min-width:38px;margin-right:10px;text-align:right;user-select:none}
+#findR mark,#codeB mark{background:color-mix(in srgb,var(--acc) 30%,transparent);color:inherit;border-radius:2px}
+.n.found{outline:3px solid var(--acc);outline-offset:2px}
+#code{position:fixed;z-index:16;right:16px;top:16px;bottom:70px;width:min(600px,calc(100vw - 32px));display:none;flex-direction:column;background:var(--card);border:1px solid color-mix(in srgb,var(--line) 30%,transparent);border-radius:10px;box-shadow:0 10px 36px rgb(0 0 0/.22)}
+#code.on{display:flex}
+#code header{display:flex;align-items:center;gap:8px;padding:10px 10px 8px 14px;border-bottom:1px solid color-mix(in srgb,var(--line) 15%,transparent)}
+#code header b{flex:1;font:600 14px ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+#code header button{font:20px Inter,sans-serif;width:32px;height:32px;border:0;background:none;color:var(--ink);border-radius:6px;cursor:pointer}
+#codeM{padding:10px 14px;font-size:13px;line-height:1.45;border-bottom:1px solid color-mix(in srgb,var(--line) 15%,transparent);max-height:45%;overflow:auto}
+#codeM p{margin:0 0 6px}
+#codeM .w{color:var(--mute);font-size:12px}
+#codeM .c{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+#codeM .l{font-size:12px;color:var(--mute);min-width:52px}
+#codeM .c span{font-size:12px;color:var(--mute)}
+#codeM button{font:500 12px Inter,sans-serif;color:var(--ink);background:none;border:1px solid color-mix(in srgb,var(--line) 30%,transparent);border-radius:6px;padding:4px 8px;cursor:pointer}
+#codeM button:hover{border-color:var(--line)}
+#codeM button.ref{border-color:var(--acc);color:var(--acc);font-weight:600}
+#codeM table{border-collapse:collapse;margin-top:8px;font:12px ui-monospace,Menlo,monospace}
+#codeM td{padding:2px 14px 2px 0;color:var(--mute)}
+#codeM td:first-child{color:var(--ink)}
+#codeB{flex:1;margin:0;padding:10px 0;overflow:auto;font:12px/1.5 ui-monospace,Menlo,monospace;tab-size:2}
+#codeB div{white-space:pre;padding-right:14px;min-height:18px}
+#codeB div.at{background:color-mix(in srgb,var(--acc) 18%,transparent)}
+#find .bar{display:flex;gap:8px}
+#find .bar #findI{flex:1;width:auto;min-width:0}
+#flowsB{height:42px;padding:0 14px;border-radius:10px;border:1px solid var(--acc);background:var(--card);color:var(--acc);font:600 14px Inter,sans-serif;cursor:pointer;white-space:nowrap;box-shadow:0 4px 16px rgb(0 0 0/.08)}
+#flowsB[hidden]{display:none}
+#findR button i.full{margin-left:0;padding:2px 6px;border-radius:999px;background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--acc);font-weight:600}
+#findR button small.mono{font-family:ui-monospace,Menlo,monospace;font-size:11px}
+#findR button small:last-child{white-space:normal}
+.n[data-flow]::after{content:attr(data-flow);position:absolute;left:-10px;top:-14px;background:var(--acc);color:var(--bg);font:700 12px/1 Inter,sans-serif;padding:5px 8px;border-radius:999px;white-space:nowrap;z-index:2;pointer-events:none}
+.n.end::after{background:var(--ink)}
+.n[data-flow]{overflow:visible}
+.n.now{outline:4px solid var(--ink);outline-offset:3px}
+#code.flow #codeM{max-height:56%}
+#codeN{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px;border-bottom:1px solid color-mix(in srgb,var(--line) 15%,transparent);font-size:13px;color:var(--mute)}
+#codeN:empty{display:none}
+#codeN code{font:12px ui-monospace,Menlo,monospace}
+#codeN button{font:600 13px Inter,sans-serif;color:var(--ink);background:none;border:1px solid color-mix(in srgb,var(--line) 35%,transparent);border-radius:6px;padding:6px 12px;cursor:pointer}
+#codeN button:disabled{opacity:.35;cursor:default}
+#codeM .mono{font-family:ui-monospace,Menlo,monospace}
+#codeM .steps{list-style:none;margin:10px 0 4px;padding:0}
+#codeM .steps li{display:flex;gap:10px;padding:7px 8px;border-radius:6px;cursor:pointer}
+#codeM .steps li:hover{background:color-mix(in srgb,var(--tint) 6%,transparent)}
+#codeM .steps li.cur{background:color-mix(in srgb,var(--acc) 16%,transparent)}
+#codeM .steps li>b{flex:none;width:22px;height:22px;border-radius:50%;background:var(--acc);color:var(--bg);font:700 12px/22px Inter,sans-serif;text-align:center}
+#codeM .steps li i{display:block;font-style:normal;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--mute)}
+#codeM .steps li small{display:block;font:11px ui-monospace,Menlo,monospace;color:var(--mute);margin-top:2px}
+#codeM .c span.t{flex:1;font-size:13px;color:var(--ink)}
+#codeM .c span.t b{font-weight:600}
+#codeM button.play{border-color:var(--acc)}
+#codeM .more{margin-top:10px;padding-top:8px;border-top:1px solid color-mix(in srgb,var(--line) 15%,transparent)}
+#codeM .more .l{display:block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin-bottom:1px}
+#codeM .more p{margin:0 0 8px}
+#codeM .more code{font:11px ui-monospace,Menlo,monospace;color:var(--mute)}

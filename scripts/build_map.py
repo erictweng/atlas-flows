@@ -1,0 +1,172 @@
+"""Build an Atlas code map with search, a code panel and traced flows, as single HTML files.
+
+Patches a local Atlas clone's viewer with the add-on in ../addon, rebuilds the repo's map, then writes
+files that open with a double-click (no server, no internet; only web fonts need the network):
+
+  <out>/<name>.html          search only
+  <out>/<name>-flows.html    search + every traced flow in <flows>/<group>.json   (with --flows)
+
+Usage:
+  python build_map.py --atlas <atlas clone> --repo <repo with .atlas/model.json> --out <dir>
+                      [--flows <flows dir>] [--name code-map] [--no-history]
+
+Needs Python 3.10+ and node. Safe to run again: the viewer is always patched from a saved original.
+Groups whose traces don't pass verify.py are left out (and listed), never shipped half-checked.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import urllib.request
+
+ADDON = pathlib.Path(__file__).resolve().parent.parent / "addon"
+ELK_URL = "https://cdn.jsdelivr.net/npm/elkjs@0.9.3/lib/elk.bundled.js"
+ELK_TAG = f'<script src="{ELK_URL}"></script>'
+
+
+def patch_viewer(tool: pathlib.Path) -> None:
+    viewer, backup = tool / "viewer.html", tool / "viewer.before-flows.html"
+    if not backup.exists():
+        shutil.copy(viewer, backup)
+    html = backup.read_text()
+
+    def swap(old: str, new: str) -> None:
+        nonlocal html
+        if html.count(old) != 1:
+            sys.exit(f"Atlas viewer changed: expected this once, found {html.count(old)}: {old[:70]!r}. "
+                     "Check out the Atlas commit named in the README, or update the anchors in build_map.py.")
+        html = html.replace(old, new)
+
+    swap("</style>", (ADDON / "search.css").read_text() + "</style>")
+    swap(
+        '<div id="tip"></div>',
+        '<div id="tip"></div>\n<div id="find" role="search"><div class="bar"><input id="findI" type="search" autocomplete="off" '
+        'spellcheck="false" placeholder="Search flows, boxes, tables and code   ( / )" aria-label="Search the map and the code">'
+        '<button id="flowsB" type="button" hidden>Flows</button></div>'
+        '<div id="findR" role="listbox" aria-label="Search results"></div></div>\n'
+        '<div id="code" role="dialog" aria-label="Details and code"><header><b id="codeT"></b>'
+        '<button id="codeX" type="button" aria-label="Close">×</button></header><div id="codeM"></div><div id="codeN"></div>'
+        '<div id="codeB"></div></div>',
+    )
+    swap("Double-click a box to open it. Drag to move.", "Press / to search. Double-click a box to open it. Drag to move.")
+    swap("<script>const DATA=/*__DATA__*/null</script>", "<script>const FLOWS=/*__FLOWS__*/null</script>\n<script>const DATA=/*__DATA__*/null</script>")
+    swap("  renderEdges();\n}\nfunction fitTo(", "  renderEdges(); markFound();\n}\nfunction fitTo(")
+    swap('+ btn("Copy for Claude Code", "copy");', '+ btn(isFile ? "View the code" : "Details and connections", "view") + btn("Copy for Claude Code", "copy");')
+    swap('if (act === "diff") { showDiff', 'if (act === "view") { viewCode(id); return; }\n  if (act === "diff") { showDiff')
+    swap("(async () => {\n  pos = await layout();", (ADDON / "map-addon.js").read_text() + "\n(async () => {\n  pos = await layout();")
+    viewer.write_text(html)
+
+    # The build copies only fields it knows: let boxes carry `direction` (layout) and `ref` (file:line).
+    build = tool / "build.mjs"
+    text = build.read_text()
+    anchor = "  if (n.quiet)"
+    if "n.direction" not in text or "n.ref" not in text:
+        if text.count(anchor) != 1:
+            sys.exit("Atlas build.mjs changed: can't find where to add `direction` and `ref`.")
+        lines = text.split("\n")
+        at = next(i for i, line in enumerate(lines) if line.startswith(anchor))
+        extra = []
+        if "n.direction" not in text:
+            extra.append("  if (n.direction) nodes.get(n.id).direction = n.direction; // atlas-flows: per-box layout direction")
+        if "n.ref" not in text:
+            extra.append("  if (n.ref) nodes.get(n.id).ref = n.ref; // atlas-flows: file:line this box points at")
+        lines[at + 1 : at + 1] = extra
+        build.write_text("\n".join(lines))
+    if '"elk.direction": "RIGHT"' in viewer.read_text():
+        viewer.write_text(viewer.read_text().replace('"elk.direction": "RIGHT"', '"elk.direction": n.direction || "RIGHT"', 1))
+
+
+def load_flows(flows: pathlib.Path, repo: pathlib.Path) -> list[dict]:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import verify  # noqa: E402
+
+    verify.load(flows, repo)
+    source = json.loads((repo / ".atlas/source.json").read_text())
+    areas = verify.GROUPS.get("_areas", {})
+
+    def with_lines(spot: dict) -> None:
+        """A step in a file the map doesn't carry (a migration, a test) brings its own few lines."""
+        if spot.get("file") and spot["file"] not in source:
+            lines = (repo / spot["file"]).read_text().split("\n")
+            start = max(1, spot["line"] - 14)
+            spot["near"] = {"from": start, "lines": lines[start - 1 : spot["line"] + 14]}
+
+    traces, waiting = [], []
+    for group in [g for g in verify.GROUPS if not g.startswith("_")]:
+        problems = verify.check(group)
+        if problems:
+            waiting.append(f"{group} ({len(problems)} problems)")
+            continue
+        for trace in json.loads((flows / f"{group}.json").read_text())["traces"]:
+            trace["area"] = areas.get(group, group)
+            for step in trace["steps"]:
+                with_lines(step)
+            if trace.get("failure"):
+                with_lines(trace["failure"])
+            traces.append(trace)
+    covered = {entry for trace in traces for entry in trace["entries"]}
+    print(f"flows: {len(traces)} traces ({sum(t['level'] == 'full' for t in traces)} full), covering {len(covered)} of "
+          f"{len(verify.ENTRIES)} entry points" + (f"; left out, not passing verify.py: {', '.join(waiting)}" if waiting else ""))
+    return traces
+
+
+def safe(script: str) -> str:
+    return script.replace("</", "<\\/").replace("<!--", "<\\!--")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--atlas", required=True, type=pathlib.Path, help="the Atlas clone (the folder holding skills/atlas)")
+    ap.add_argument("--repo", required=True, type=pathlib.Path)
+    ap.add_argument("--out", required=True, type=pathlib.Path)
+    ap.add_argument("--flows", type=pathlib.Path)
+    ap.add_argument("--name", default="code-map")
+    ap.add_argument("--no-history", action="store_true", help="leave the commit timeline and its diffs out of the files")
+    args = ap.parse_args()
+    tool, repo = args.atlas.resolve() / "skills/atlas", args.repo.resolve()
+    patch_viewer(tool)
+    command = ["node", str(tool / "build.mjs"), ".atlas/model.json", "--summary"] + (["--no-history"] if args.no_history else [])
+    build = subprocess.run(command, cwd=repo, capture_output=True, text=True)
+    if build.returncode:
+        sys.exit(build.stderr or build.stdout)
+    print(build.stdout.split("\n")[0])
+
+    traces = load_flows(args.flows.resolve(), repo) if args.flows else []
+    page = (repo / ".atlas/atlas.html").read_text()
+    if page.count(ELK_TAG) != 1 or page.count("const FLOWS=/*__FLOWS__*/null") != 1:
+        sys.exit("the built page doesn't have the expected script tags")
+    elk_cache = pathlib.Path.home() / ".cache/atlas-flows/elk.bundled.js"
+    if not elk_cache.exists():
+        elk_cache.parent.mkdir(parents=True, exist_ok=True)
+        urllib.request.urlretrieve(ELK_URL, elk_cache)
+    names = ["source.json"] + ([] if args.no_history else ["diffs.json"])
+    files = {n: json.loads((repo / ".atlas" / n).read_text()) for n in names if (repo / ".atlas" / n).exists()}
+    shim = (  # answer the viewer's fetch() of its data files from inside the page
+        "<script>(function(){var files=" + safe(json.dumps(files, separators=(",", ":")))
+        + ";var real=window.fetch;window.fetch=function(url){var name=String(url).split('?')[0].split('/').pop();"
+        "if(files[name]!==undefined)return Promise.resolve(new Response(JSON.stringify(files[name]),"
+        "{status:200,headers:{'Content-Type':'application/json'}}));return real.apply(this,arguments);};})();</script>\n"
+    )
+    variants = [(f"{args.name}.html", page)]
+    if traces:
+        with_flows = page.replace("const FLOWS=/*__FLOWS__*/null", "const FLOWS=" + safe(json.dumps(traces, separators=(",", ":"))))
+        (repo / ".atlas/atlas.html").write_text(with_flows)  # a served copy shows the flows version
+        variants.append((f"{args.name}-flows.html", with_flows))
+    args.out.mkdir(parents=True, exist_ok=True)
+    for name, body in variants:
+        body = body.replace(ELK_TAG, "<script>" + safe(elk_cache.read_text()) + "</script>")
+        first = body.index("<script>")
+        body = (body[:first] + shim + body[first:]).replace(str(repo), repo.name)
+        if str(pathlib.Path.home()) in body:
+            sys.exit(f"{name} still holds a local path ({pathlib.Path.home()}); not written")
+        (args.out / name).write_text(body)
+        print(args.out / name, f"{(args.out / name).stat().st_size / 1e6:.1f} MB")
+
+
+if __name__ == "__main__":
+    main()

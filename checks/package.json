@@ -1,0 +1,12 @@
+{
+  "name": "atlas-flows-checks",
+  "private": true,
+  "type": "module",
+  "description": "Browser check for a built code map",
+  "scripts": {
+    "check": "node check-map.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  }
+}
