@@ -1,6 +1,6 @@
 ---
 name: atlas-flows
-description: "Use when mapping a codebase's every feature flow. Atlas + traces."
+description: "Use when mapping every flow in a repo. Build an Atlas map."
 version: 1.0.0
 author: Eric Weng
 license: MIT
@@ -20,8 +20,10 @@ How it works, in one line: list every entry point mechanically, trace each one b
 (one worker per group, method = code-trace-reading), check every quoted line against the source,
 then bake it all into the map.
 
-Repo: https://github.com/erictweng/atlas-flows (local clone: `~/projects/atlas-flows`). Scripts below
-are relative to the clone.
+Repo: https://github.com/erictweng/atlas-flows (private; local clone `~/projects/atlas-flows`). The repo's
+SKILL.md is the source of truth: edit it there, commit, then copy it here. Scripts below are relative to
+the clone. Run the Python scripts with a Python at least as new as the target code (for a uv project:
+`cd <its python dir> && env -u PYTHONPATH uv run python ...`).
 
 ## When to use
 - Handing a codebase to someone ("how does X work, where does it start, where does it end").
@@ -40,8 +42,8 @@ The output file **contains the source code** (and every commit's diff unless `--
 Clone Atlas (MIT, https://github.com/papapitufo/atlas; tested at commit `1c027e4`) and build the map
 in a **copy** of the repo with Atlas's skill (`claude --plugin-dir <atlas clone>`, then `/atlas local`),
 which writes `<repo>/.atlas/model.json`. Set `"publish": false`. For a database, fold migrations into
-one schema snapshot and exclude the migrations folder (see code-trace-reading's
-`references/interactive-map-tools.md`, "Cleaning up an Atlas map").
+one schema snapshot (`scripts/fold_pg_schema.py`) and exclude the migrations folder (see
+code-trace-reading's `references/interactive-map-tools.md`, "Cleaning up an Atlas map").
 
 ### 2. List every entry point
 ```bash
@@ -70,8 +72,11 @@ python scripts/make_brief.py --repo <repo> --flows <flows> --app "a web app call
 `notes.md` carries what a worker can't guess: which store is production (vs test doubles), where SQL
 functions live, what the auth gate is. Then one worker per group, each told: "Read `<flows>/BRIEF.md`
 and follow it exactly. Your group is `<g>`. Write `<flows>/<g>.json`." Use whatever fan-out the
-setting allows (Kanban cards, `delegate_task`, background `claude -p`). ~70 entry points took six
-workers about five minutes each. Each worker must finish with `verify.py <group>` printing OK.
+setting allows: in a Kanban-guarded project thread that means one card per group for the project's
+worker (`--workspace dir:<flows>`, the gate command in the card, notify-subscribe the thread); elsewhere
+`delegate_task` or background `claude -p`. ~70 entry points took six workers about five minutes each.
+Each worker must finish with `verify.py <group>` printing OK; read their completion notes for findings
+(unused routes, missing tests, likely bugs) and pass those on.
 
 ### 5. Check the traces yourself
 ```bash
@@ -88,7 +93,7 @@ python scripts/build_map.py --atlas <atlas clone> --repo <repo> --flows <flows> 
 ```
 Writes `<name>.html` (search only) and `<name>-flows.html`. `--no-history` leaves out the commit
 timeline and its diffs (use it when the recipient must not get history). Groups that fail `verify.py`
-are left out and listed, never shipped half-checked.
+are left out and listed, never shipped half-checked. Ship both files when the owner is still deciding.
 
 ### 7. Check it in a browser
 ```bash
@@ -113,4 +118,7 @@ flow plays and every step shows the line it quotes, no page errors. Look at the 
 - The Atlas viewer is patched by anchor strings; a newer Atlas may move them. `build_map.py` stops with
   the anchor it couldn't find; check out the tested commit or update the anchor.
 - Steps in files the map leaves out (migrations, tests) carry their own ±14 lines, so they still show code.
-- Write outputs outside the repo copy. Don't commit maps, flows or briefs of private code to this repo.
+- `list_entries.py` parses the target with the running Python: macOS's /usr/bin/python3 (3.9) can't
+  read 3.12 code (`def f[T]`) and stops with that message; use the project's Python.
+- A fresh Playwright install needs `npx playwright install chromium` once, or every browser check fails.
+- Write outputs outside the repo copy. Don't commit maps, flows or briefs of private code to the repo.
