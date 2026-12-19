@@ -53,6 +53,8 @@ def line_problem(where: str, item: dict) -> str | None:
 
 def check(group: str) -> list[str]:
     path = HERE / f"{group}.json"
+    if group not in GROUPS or group.startswith("_"):
+        return [f"no group {group!r} in groups.json"]
     if not path.exists():
         return [f"{path.name} does not exist"]
     try:
@@ -117,6 +119,8 @@ def check(group: str) -> list[str]:
                 problem = line_problem(f"{tid} contract", contract)
                 if problem:
                     problems.append(problem)
+    if GROUPS.get("_names"):
+        problems.append(f"table and service names can't be checked yet ({GROUPS['_names']})")
     missing = [e for e in GROUPS[group]["entries"] if e not in covered]
     if missing:
         problems.append(f"{len(missing)} entry points have no trace yet: {missing}")

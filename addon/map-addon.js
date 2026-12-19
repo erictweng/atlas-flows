@@ -8,6 +8,7 @@ const flowsBtn = document.getElementById("flowsB");
 const TRACES = (typeof FLOWS !== "undefined" && FLOWS) || [];
 const fileId = (path) => "f:" + path;
 const KIND = { file: "File", table: "Table", group: "Group", container: "Group", system: "System", actor: "People", external: "Outside service", datastore: "Database", outside: "Group" };
+const REVIEWED = { ok: "Checked against the code by a second reader", fixed: "Corrected by a second reader", flagged: "Flagged by a second reader" };
 const LAYER = { screen: "Screen", client: "Web app", gate: "Login gate", route: "API route", service: "Rules", store: "Storage code", database: "Database", outside: "Outside service", command: "Command" };
 let found = new Set(), results = [], cursor = -1, flow = null, flowAt = 0;
 const settle = async () => { while (busy) await new Promise((done) => setTimeout(done, 60)); };
@@ -79,7 +80,7 @@ const marked = (text, query) => {
 };
 const snippet = (line, query) => { const t = line.trim(), at = t.toLowerCase().indexOf(query), from = Math.max(0, at - 40); return (from ? "…" : "") + t.slice(from, from + 110); };
 const row = (html, action) => { results.push(action); return `<button type="button" role="option" data-i="${results.length - 1}">${html}</button>`; };
-const flowRow = (t, query) => row(`<b>${marked(t.title, query)}</b>${t.level === "full" ? '<i class="full">Full trace</i>' : ""}<small class="mono">${esc(t.entries.join("  +  "))}</small><small>${esc(t.sentence)}</small>`, { flow: t.id });
+const flowRow = (t, query) => row(`<b>${marked(t.title, query)}</b>${t.level === "full" ? '<i class="full">Full trace</i>' : ""}${t.review?.verdict === "flagged" ? ' <i class="flag">Flagged</i>' : ""}<small class="mono">${esc(t.entries.join("  +  "))}</small><small>${esc(t.sentence)}</small>`, { flow: t.id });
 
 function showResults() {
   const text = findIn.value, query = text.trim().toLowerCase(), r = runSearch(text);
@@ -204,6 +205,7 @@ function showFlow() {
   codeBox.dataset.id = ""; codeBox.classList.add("flow", "on");
   codeT.textContent = t.title;
   let html = `<p class="w mono">${esc(t.entries.join("  +  "))}${t.level === "full" ? " · full trace" : ""}</p><p>${esc(t.sentence)}</p>`;
+  if (t.review) html += `<p class="rv ${esc(t.review.verdict)}"><b>${REVIEWED[t.review.verdict] || "Reviewed"}</b>${t.review.note ? `: ${esc(t.review.note)}` : ""}</p>`;
   html += `<ol class="steps">${t.steps.map((s, i) => `<li data-step="${i}"${i === flowAt ? ' class="cur"' : ""}><b>${i + 1}</b><span><i>${LAYER[s.layer] || esc(s.layer)}</i>${esc(s.does)}<small>${esc(shortPath(s.file))}:${s.line}${stepBox(s) ? "" : " · not a box on the map"}</small></span></li>`).join("")}</ol>`;
   const tables = (t.ends.tables || []).map((x) => (N.has("t:" + x.name) ? `<button type="button" data-go="t:${esc(x.name)}">${esc(x.name)} · ${esc(x.how)}</button>` : `<span>${esc(x.name)} · ${esc(x.how)}</span>`)).join("");
   if (tables) html += `<div class="c"><span class="l">Tables</span>${tables}</div>`;
