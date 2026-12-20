@@ -49,11 +49,28 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
+GENERIC_STEMS = {"route", "page", "index", "app", "main", "handler", "server", "+server", "+page", "views", "urls"}
+FRAMEWORK_DIRS = {"app", "api", "src", "routes", "pages", "service", "services", "server"}
+
+
+def group_key(entry: dict) -> str:
+    """Which group an entry point goes in: its file's name, or (for file names a framework makes up, like
+    Next.js route.ts) the first folder that means something, so /api/party and /api/party/boss share one."""
+    if entry["kind"] == "command":
+        return "commands"
+    if entry["kind"] == "page":
+        return "pages"
+    path = pathlib.Path(entry["file"])
+    if path.stem not in GENERIC_STEMS:
+        return path.stem
+    parts = [p for p in path.parent.parts if p not in FRAMEWORK_DIRS and not p.startswith(("[", "(", "@"))]
+    return parts[0] if parts else path.stem
+
+
 def base_groups(entries: list[dict], most: int, least: int) -> dict:
     by_file: dict[str, list[str]] = collections.defaultdict(list)
     for entry in entries:
-        key = "commands" if entry["kind"] == "command" else pathlib.Path(entry["file"]).stem
-        by_file[key].append(entry["id"])
+        by_file[group_key(entry)].append(entry["id"])
     # Files with only a few entry points share one group, so each worker gets a real amount of work.
     small = [k for k, ids in by_file.items() if len(ids) < least and k != "commands"]
     if len(small) > 1:

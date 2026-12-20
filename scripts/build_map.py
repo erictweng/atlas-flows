@@ -93,8 +93,9 @@ def load_flows(flows: pathlib.Path, repo: pathlib.Path, require_review: bool = F
     areas = verify.GROUPS.get("_areas", {})
 
     def with_lines(spot: dict) -> None:
-        """A step in a file the map doesn't carry (a migration, a test) brings its own few lines."""
-        if spot.get("file") and spot["file"] not in source:
+        """A step in a file the map doesn't carry in full (a migration, a test, or a file over Atlas's size
+        limit that it keeps only as an outline) brings its own few lines."""
+        if spot.get("file") and not (source.get(spot["file"]) or {}).get("t"):
             lines = (repo / spot["file"]).read_text().split("\n")
             start = max(1, spot["line"] - 14)
             spot["near"] = {"from": start, "lines": lines[start - 1 : spot["line"] + 14]}
