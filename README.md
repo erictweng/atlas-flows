@@ -17,13 +17,17 @@ The output is **one HTML file** that opens with a double-click. It needs no serv
 
 ```mermaid
 flowchart LR
-  A["1 Atlas map<br/>of the repo"] --> B["2 list_entries.py<br/>every route and command"]
-  B --> C["3 make_groups.py<br/>one group per worker"]
-  C --> D["4 workers trace each group<br/>method: code-trace-reading"]
-  D --> E["5 verify.py<br/>every quoted line is real"]
+  A["1 Atlas map<br/>of the repo<br/>(big repo: one worker per area)"] --> C
+  B["2 list_entries.py<br/>every route and command"] --> C["3 make_groups.py<br/>one group per worker,<br/>one per full flow"]
+  C --> D["4 tracer per group<br/>method: code-trace-reading"]
+  D --> R["4b reviewer per group<br/>starts as its tracer passes"]
+  R --> E["5 verify.py + review.py<br/>lines real, every trace reviewed"]
   E --> F["6 build_map.py<br/>one HTML file"]
   F --> G["7 check-map.mjs<br/>opened offline in a browser"]
 ```
+
+Steps 1 and 2 run side by side: listing and grouping entry points needs only the code; only the
+table and service names wait for the map.
 
 1. **Find every entry point mechanically.** Entry points come from the code's own structure, never
    from memory:
@@ -46,6 +50,10 @@ flowchart LR
    - a quoted line is not on the line it names;
    - an entry point is left uncovered;
    - a named table or service doesn't exist.
+
+   Then a **second reader** per group ([`templates/REVIEW.md`](templates/REVIEW.md)) reads every trace
+   against the code, fixes wrong sentences, and records a verdict per trace (`review.py`). The map
+   shows each verdict.
 4. **Bake it in.** `build_map.py` patches the Atlas viewer, then packs the map, the code, the
    history and the flows into a single file.
 
@@ -62,28 +70,39 @@ git clone https://github.com/papapitufo/atlas ../atlas && git -C ../atlas checko
 python scripts/list_entries.py --repo ../myapp --out ../myapp-flows \
   --api server/routes --cli server/cli.py --web web/src --openapi openapi.json
 
-# 2. groups, then edit groups.json: pick the main flows ("full") and area titles
-python scripts/make_groups.py --flows ../myapp-flows --atlas-html ../myapp/.atlas/atlas.html
+# 2. groups (no map needed yet), then edit groups.json: pick the main flows ("full") and area titles
+python scripts/make_groups.py --flows ../myapp-flows
+# once the map is built: fill in its table and service names, one group per full flow
+python scripts/make_groups.py --flows ../myapp-flows --atlas-html ../myapp/.atlas/atlas.html --split-full
 
-# 3. the brief for the workers
+# 3. the briefs for the workers (tracers and reviewers)
 python scripts/make_brief.py --repo ../myapp --flows ../myapp-flows --app "a web app called MyApp"
+
+# 4. run every tracer, and each group's reviewer as soon as its tracer passes
+python scripts/run_workers.py --flows ../myapp-flows --repo ../myapp --review --jobs 6 \
+  --launcher 'claude -p {prompt} --permission-mode acceptEdits --add-dir ../myapp --allowedTools "Read,Grep,Glob,Bash,Write,Edit"'
 ```
 
-Next, give each group to a worker (Claude Code, a Hermes subagent, a Kanban card). Tell each one:
+Or give each group to a worker yourself (a Hermes subagent, a Kanban card). Tell each tracer:
 
 > Read `../myapp-flows/BRIEF.md` and follow it exactly. Your group is `<group>`. Write
 > `../myapp-flows/<group>.json`.
 
+and, when its tracer is done, each reviewer:
+
+> Read `../myapp-flows/REVIEW.md` and follow it exactly. Your group is `<group>`.
+
 When the workers are done:
 
 ```bash
-# 4. check every trace against the code
+# 5. check every trace against the code, and that every trace has a review
 python scripts/verify.py --flows ../myapp-flows --repo ../myapp all
+python scripts/review.py --flows ../myapp-flows --repo ../myapp check all
 
-# 5. build the files
+# 6. build the files
 python scripts/build_map.py --atlas ../atlas --repo ../myapp --flows ../myapp-flows --out dist --name myapp-map
 
-# 6. open it offline in a real browser and play every flow
+# 7. open it offline in a real browser and play every flow
 cd checks && npm install && npx playwright install chromium && node check-map.mjs ../dist/myapp-map-flows.html
 ```
 
@@ -94,13 +113,29 @@ cd checks && npm install && npx playwright install chromium && node check-map.mj
 | `SKILL.md`                   | The agent skill: when to use this and each step, for Hermes or Claude Code     |
 | `scripts/list_entries.py`    | Every route and command, and who calls each route                              |
 | `scripts/make_groups.py`     | Splits entry points into groups, records the tables and services a flow may end in |
-| `scripts/make_brief.py`      | Fills in the worker brief                                                      |
+| `scripts/make_brief.py`      | Fills in the tracer and reviewer briefs                                        |
 | `scripts/verify.py`          | Checks traces against the code, line by line                                   |
+| `scripts/review.py`          | Second-reader verdicts per trace, pinned to the trace's current text           |
+| `scripts/run_workers.py`     | Runs tracers and reviewers in parallel, biggest first, with timings            |
+| `scripts/atlas_areas.py`     | Big repos: Atlas model from a skeleton plus one worker per area, checked merge |
 | `scripts/build_map.py`       | Patches Atlas, builds the map, writes the single-file HTML                     |
 | `scripts/fold_pg_schema.py`  | Folds a `pg_dump` schema into plain `CREATE TABLE`s so Atlas shows real tables |
-| `templates/BRIEF.md`         | The worker brief: method, JSON format, rules                                   |
+| `templates/BRIEF.md`         | The tracer brief: method, JSON format, rules                                   |
+| `templates/REVIEW.md`        | The reviewer brief: what to check in each trace                                |
+| `templates/AREA.md`          | The area brief for writing one container of the Atlas model                    |
+| `tests/`                     | `python -m unittest discover -s tests` (set `ATLAS_CLONE` for the area tests)  |
 | `addon/`                     | The search, code panel and flow player added to the Atlas viewer               |
 | `checks/check-map.mjs`       | Opens a built file offline and plays every flow                                |
+
+## Big repos: the Atlas model by area
+
+On a big repo, writing Atlas's `model.json` (groups by meaning, a note per file) is the slow part, and
+each container's groups don't depend on the others'. One agent sketches the top two levels as
+`.atlas/skeleton.json`, marking each container to fill in `"area": true` with `"paths"` that claim its
+files. `atlas_areas.py split` lists each area's files and writes the brief; one worker per area writes
+its groups and notes and runs `atlas_areas.py check <area>`; `atlas_areas.py merge` builds everything
+together, checks again (two areas' globs can only fight over a file once both are in) and writes
+`model.json`.
 
 ## A trace
 
@@ -130,7 +165,8 @@ failure path, and what was skipped.
 ## Limits
 
 - **`verify.py` checks the lines, not the descriptions.** It proves every quoted line exists. It
-  can't prove the plain-words description of a step is right. Read some full flows yourself.
+  can't prove the plain-words description of a step is right. The reviewer wave is a second AI
+  reader, not proof: read some full flows and every flagged note yourself.
 - **Traces are pinned to one version of the code.** After a change, rerun `verify.py` (a shifted
   line fails it) and rebuild.
 - **Front-end callers are a hint.** They're found by matching strings, and the workers confirm each one.

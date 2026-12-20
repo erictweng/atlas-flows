@@ -8,10 +8,12 @@ files that open with a double-click (no server, no internet; only web fonts need
 
 Usage:
   python build_map.py --atlas <atlas clone> --repo <repo with .atlas/model.json> --out <dir>
-                      [--flows <flows dir>] [--name code-map] [--no-history]
+                      [--flows <flows dir>] [--name code-map] [--no-history] [--require-review]
 
 Needs Python 3.10+ and node. Safe to run again: the viewer is always patched from a saved original.
 Groups whose traces don't pass verify.py are left out (and listed), never shipped half-checked.
+A trace with a second reader's verdict (review.py) shows it in the flow panel; --require-review also
+leaves out groups that haven't been reviewed.
 """
 
 from __future__ import annotations
@@ -81,8 +83,9 @@ def patch_viewer(tool: pathlib.Path) -> None:
         viewer.write_text(viewer.read_text().replace('"elk.direction": "RIGHT"', '"elk.direction": n.direction || "RIGHT"', 1))
 
 
-def load_flows(flows: pathlib.Path, repo: pathlib.Path) -> list[dict]:
+def load_flows(flows: pathlib.Path, repo: pathlib.Path, require_review: bool = False) -> list[dict]:
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import review  # noqa: E402
     import verify  # noqa: E402
 
     verify.load(flows, repo)
@@ -96,14 +99,28 @@ def load_flows(flows: pathlib.Path, repo: pathlib.Path) -> list[dict]:
             start = max(1, spot["line"] - 14)
             spot["near"] = {"from": start, "lines": lines[start - 1 : spot["line"] + 14]}
 
-    traces, waiting = [], []
+    traces, waiting, unreviewed = [], [], []
+    tally = dict.fromkeys(review.VERDICTS, 0)
     for group in [g for g in verify.GROUPS if not g.startswith("_")]:
         problems = verify.check(group)
         if problems:
             waiting.append(f"{group} ({len(problems)} problems)")
             continue
+        not_reviewed, _ = review.status(group)
+        if not_reviewed:
+            unreviewed.append(group)
+            if require_review:
+                continue
+        marks = {}
+        if review.review_path(group).exists() and not not_reviewed:
+            marks = json.loads(review.review_path(group).read_text())["traces"]
         for trace in json.loads((flows / f"{group}.json").read_text())["traces"]:
-            trace["area"] = areas.get(group, group)
+            area = verify.GROUPS[group].get("area", group)
+            trace["area"] = areas.get(area, area)
+            mark = marks.get(trace["id"])
+            if mark:
+                trace["review"] = {"verdict": mark["verdict"], "note": mark.get("note", "")}
+                tally[mark["verdict"]] += 1
             for step in trace["steps"]:
                 with_lines(step)
             if trace.get("failure"):
@@ -112,6 +129,10 @@ def load_flows(flows: pathlib.Path, repo: pathlib.Path) -> list[dict]:
     covered = {entry for trace in traces for entry in trace["entries"]}
     print(f"flows: {len(traces)} traces ({sum(t['level'] == 'full' for t in traces)} full), covering {len(covered)} of "
           f"{len(verify.ENTRIES)} entry points" + (f"; left out, not passing verify.py: {', '.join(waiting)}" if waiting else ""))
+    print(f"reviewed by a second reader: {sum(tally.values())} of {len(traces)} traces "
+          f"({', '.join(f'{v} {k}' for k, v in tally.items())})"
+          + (f"; {'left out' if require_review else 'not reviewed'}: {', '.join(unreviewed)}" if 0 < len(unreviewed) < 12 else
+             f"; {len(unreviewed)} groups {'left out' if require_review else 'not reviewed'}" if unreviewed else ""))
     return traces
 
 
@@ -127,6 +148,7 @@ def main() -> None:
     ap.add_argument("--flows", type=pathlib.Path)
     ap.add_argument("--name", default="code-map")
     ap.add_argument("--no-history", action="store_true", help="leave the commit timeline and its diffs out of the files")
+    ap.add_argument("--require-review", action="store_true", help="leave out groups whose traces lack a second reader's verdict (review.py)")
     args = ap.parse_args()
     tool, repo = args.atlas.resolve() / "skills/atlas", args.repo.resolve()
     patch_viewer(tool)
@@ -136,7 +158,7 @@ def main() -> None:
         sys.exit(build.stderr or build.stdout)
     print(build.stdout.split("\n")[0])
 
-    traces = load_flows(args.flows.resolve(), repo) if args.flows else []
+    traces = load_flows(args.flows.resolve(), repo, args.require_review) if args.flows else []
     page = (repo / ".atlas/atlas.html").read_text()
     if page.count(ELK_TAG) != 1 or page.count("const FLOWS=/*__FLOWS__*/null") != 1:
         sys.exit("the built page doesn't have the expected script tags")

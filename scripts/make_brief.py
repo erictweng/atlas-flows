@@ -1,15 +1,17 @@
-"""Fill in the worker brief for one codebase.
+"""Fill in the worker briefs for one codebase.
 
 Usage:
   python make_brief.py --repo <repo> --flows <flows dir> --app "a web app called X" [--notes notes.md]
 
-Writes <flows dir>/BRIEF.md from templates/BRIEF.md. --notes adds project facts the workers need
-(which store is production, where SQL functions live, what the login gate is), as a Markdown file.
+Writes <flows dir>/BRIEF.md (tracers) and <flows dir>/REVIEW.md (reviewers, the second reader of each
+group) from templates/. --notes adds project facts the workers need (which store is production, where
+SQL functions live, what the login gate is), as a Markdown file.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import shlex
 import sys
@@ -26,13 +28,21 @@ def main() -> None:
     ap.add_argument("--python", default=sys.executable, help="python the workers use to run the checker")
     args = ap.parse_args()
     repo, flows = args.repo.resolve(), args.flows.resolve()
-    verify = f"{shlex.quote(args.python)} {shlex.quote(str(HERE / 'verify.py'))} --flows {shlex.quote(str(flows))} --repo {shlex.quote(str(repo))}"
+    where = f"--flows {shlex.quote(str(flows))} --repo {shlex.quote(str(repo))}"
+    run = lambda script: f"{shlex.quote(args.python)} {shlex.quote(str(HERE / script))} {where}"  # noqa: E731
     notes = "## About this codebase\n\n" + args.notes.read_text().strip() if args.notes else ""
-    text = (HERE.parent / "templates/BRIEF.md").read_text()
-    for key, value in {"{APP}": args.app, "{REPO}": str(repo), "{FLOWS}": str(flows), "{VERIFY}": verify, "{PROJECT_NOTES}": notes}.items():
-        text = text.replace(key, value)
-    (flows / "BRIEF.md").write_text(text)
-    print(flows / "BRIEF.md")
+    values = {"{APP}": args.app, "{REPO}": str(repo), "{FLOWS}": str(flows), "{VERIFY}": run("verify.py"),
+              "{REVIEW}": run("review.py"), "{PROJECT_NOTES}": notes}
+    for name in ("BRIEF.md", "REVIEW.md"):
+        text = (HERE.parent / "templates" / name).read_text()
+        for key, value in values.items():
+            text = text.replace(key, value)
+        (flows / name).write_text(text)
+        print(flows / name)
+    groups = flows / "groups.json"
+    if groups.exists() and json.loads(groups.read_text()).get("_names"):
+        print("note: groups.json is still waiting for the map's table and service names; "
+              "run make_groups.py --atlas-html before starting the workers")
 
 
 if __name__ == "__main__":
