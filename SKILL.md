@@ -148,6 +148,12 @@ when changed; each traced flow plays once when all its files exist (only the ful
 more than 12). `scripts/timeline.py` works out the steps and stops if replaying the history doesn't
 add up to today's map exactly.
 
+For a video: `node checks/record-timelapse.mjs <name>-flows.html --out <video>.mp4` (default 30 s of commits
+at 1080p/30 fps, plus 2–3 s per flow replay; `--no-flows`, `--seconds`, `--size`, `--fps`). It steps every
+animation frame by frame (no screen capture), so the result is the same on every run. Quest Coder:
+149 steps and 10 flow replays came to 58 s, rendered in 2.5 min. Needs ffmpeg. A video of private code
+shows its structure and file names: treat it like the map.
+
 ### 7. Check it in a browser
 ```bash
 cd checks && npm install && npx playwright install chromium && node check-map.mjs <dir>/<name>-flows.html

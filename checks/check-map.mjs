@@ -85,6 +85,8 @@ if (total) {
 if (await page.evaluate(() => !!window.__timelapse)) {
   const T = (expr) => page.evaluate(expr);
   const steps = await T(() => window.__timelapse.steps), edgesBefore = await T(() => DATA.edges.length);
+  const sizes = () => T(() => { document.getAnimations().forEach((a) => a.finish()); return [...document.querySelectorAll(".n")].map((e) => `${e.dataset.id}:${e.style.left},${e.style.top},${e.style.width},${e.style.height}`).sort().join("|"); });
+  const sizesIn = await sizes();
   await page.locator("#tlB").click(); await page.waitForTimeout(1500);
   const boxes = await T(() => document.querySelectorAll(".n").length);
   const first = await T(() => window.__timelapse.state());
@@ -113,7 +115,9 @@ if (await page.evaluate(() => !!window.__timelapse)) {
   await page.locator("#tlB").click(); await page.waitForTimeout(1200);
   await page.keyboard.press("Escape"); await page.waitForTimeout(1200);
   const back = await T(() => ({ edges: DATA.edges.length, hidden: document.querySelectorAll(".n.tl-off,.n.tl-ghost").length, bar: getComputedStyle(document.getElementById("tlx")).display }));
-  check("Esc leaves the time-lapse and restores today's map", back.edges === edgesBefore && back.hidden === 0 && back.bar === "none", JSON.stringify(back));
+  const sizesOut = await sizes();
+  check("Esc leaves the time-lapse and restores today's map", back.edges === edgesBefore && back.hidden === 0 && back.bar === "none" && sizesOut === sizesIn,
+        JSON.stringify(back) + (sizesOut === sizesIn ? "" : "; boxes didn't get their sizes back"));
   check(`the time-lapse has one step per commit`, steps === (await T(() => DATA.history?.commits?.length)), `${steps} steps`);
 }
 

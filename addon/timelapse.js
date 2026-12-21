@@ -76,11 +76,26 @@ if (TL_DATA) {
       }
     }
   };
+  // Open boxes wrap only their children shown so far (deepest first), so their outlines grow with the code.
+  // The children never move; Esc (a repaint) gives every box its real size back.
+  const fitted = new Map();
+  function wrapOpenBoxes() {
+    fitted.clear();
+    const order = [...els.keys()].filter((id) => id !== D.root && isOpen(id) && TL.vis.has(id)).sort((a, b) => chains.get(b).length - chains.get(a).length);
+    for (const id of order) {
+      const rs = (kids.get(id) || []).filter((c) => TL.vis.has(c)).map((c) => fitted.get(c) || pos.get(c)).filter(Boolean);
+      const el = els.get(id); if (!rs.length || !el) continue;
+      const x = Math.min(...rs.map((r) => r.x)) - 20, y = Math.min(...rs.map((r) => r.y)) - 50;
+      const r = { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) + 20 - x, h: Math.max(...rs.map((r) => r.y + r.h)) + 20 - y };
+      fitted.set(id, r);
+      Object.assign(el.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
+    }
+  }
   function seek(i, animate = false) {
     TL.at = Math.max(0, Math.min(F.length - 1, i));
     ready(); TL.vis = VIS[TL.at]; TL.ever = EVER[TL.at];
     D.edges = edgesAt(TL.at, TL.vis);
-    renderEdges(); tlPaint(animate);
+    renderEdges(); tlPaint(animate); wrapOpenBoxes();
     const fr = F[TL.at];
     $("tlxR").value = TL.at;
     $("tlxT").textContent = `${day(fr.date)} · ${fr.pr ? "#" + fr.pr + " " : ""}${fr.title}`;
@@ -147,10 +162,34 @@ if (TL_DATA) {
     else if (ev.key === " ") { ev.preventDefault(); TL.playing ? pause() : play(); }
     else if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") { ev.preventDefault(); ev.stopImmediatePropagation(); pause(); seek(TL.at + (ev.key === "ArrowRight" ? 1 : -1)); }
   }, true);
+  // For the video recorder: the boxes to frame, and a flow cameo drawn one step at a time.
+  const boxOf = (ids) => {
+    const rs = ids.map((id) => fitted.get(id) || pos.get(id)).filter(Boolean); if (!rs.length) return pos.get(D.root);
+    const x = Math.min(...rs.map((r) => r.x)), y = Math.min(...rs.map((r) => r.y));
+    return { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, h: Math.max(...rs.map((r) => r.y + r.h)) - y };
+  };
+  // Frame the outermost boxes shown (open ones at their wrapped size), not the whole map's.
+  const shownTop = () => [...els.keys()].filter((id) => TL.vis.has(id) && id !== D.root && visible(id) && (!isOpen(id) || fitted.has(id)));
+  const cameoBoxes = (trace) => [...new Set(trace.steps.map((s) => stepBox(s)).filter((b) => b && N.has(b)).map((b) => rep(b)))];
+  function cameoStep(id, k) {
+    const trace = byId.get(id), lit = new Map();
+    for (const el of els.values()) { el.classList.remove("now"); delete el.dataset.flow; }
+    trace.steps.slice(0, k + 1).forEach((s, j) => { const b = stepBox(s); const at = b && N.has(b) ? rep(b) : null; if (at) lit.set(at, [...(lit.get(at) || []), j + 1]); });
+    for (const [at, list] of lit) { const el = els.get(at); if (el) el.dataset.flow = list.length > 4 ? `${list[0]} … ${list[list.length - 1]}` : list.join(" · "); }
+    const b = stepBox(trace.steps[k]); const now = b && N.has(b) ? els.get(rep(b)) : null; if (now) now.classList.add("now");
+    $("tlxT").textContent = `Now possible: ${trace.title}`; $("tlxM").textContent = `step ${k + 1} of ${trace.steps.length} · shown as it works today`;
+  }
+  function cameoClear() { for (const el of els.values()) { el.classList.remove("now"); delete el.dataset.flow; } seek(TL.at); }
+
   // For checks and recording: step without animation, read what's shown.
   window.__timelapse = {
     steps: F.length, enter, exit, play, pause, cameos: [...cameoIds],
-    seek: (i) => seek(i, false),
+    seek: (i) => seek(i, false), seekAnimated: (i) => seek(i, true),
+    frame: () => boxOf(shownTop()), cameoFrame: (id) => boxOf(cameoBoxes(byId.get(id))),
+    // Ease the camera toward a box (map coordinates); ease 1 jumps.
+    camera: (target, ease = 1) => { const want = fitTo(target, 70, 1.4); cam = { k: cam.k + (want.k - cam.k) * ease, x: cam.x + (want.x - cam.x) * ease, y: cam.y + (want.y - cam.y) * ease }; applyCam(false); },
+    cameoSteps: (id) => byId.get(id).steps.length, cameoStep, cameoClear,
+    born: (i) => F[i].flows_born.filter((id) => cameoIds.has(id)), changed: (i) => Object.keys(F[i].changed).length,
     state: () => ({ at: TL.at, shown: [...els.keys()].filter((id) => TL.vis.has(id)).sort(), ghosts: [...els.keys()].filter((id) => !TL.vis.has(id) && TL.ever.has(id)).sort(),
                     edges: D.edges.length, caption: $("tlxT").textContent, counters: $("tlxN").textContent }),
   };
