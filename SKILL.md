@@ -20,7 +20,7 @@ How it works, in one line: list every entry point mechanically, trace each one b
 (one worker per group, method = code-trace-reading), check every quoted line against the source,
 then bake it all into the map.
 
-Repo: https://github.com/erictweng/atlas-flows (private; local clone `~/projects/atlas-flows`). The repo's
+Repo: https://github.com/erictweng/atlas-flows (public; local clone `~/projects/atlas-flows`). The repo's
 SKILL.md is the source of truth: edit it there, commit, then copy it here. Scripts below are relative to
 the clone. Run the Python scripts with a Python at least as new as the target code (for a uv project:
 `cd <its python dir> && env -u PYTHONPATH uv run python ...`).
