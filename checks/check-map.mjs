@@ -81,6 +81,42 @@ if (total) {
   check(`all ${total} flows play, and every step shows the line it quotes`, bad.length === 0, bad.slice(0, 4).join("; "));
 }
 
+// 4. The time-lapse, when the file has one.
+if (await page.evaluate(() => !!window.__timelapse)) {
+  const T = (expr) => page.evaluate(expr);
+  const steps = await T(() => window.__timelapse.steps), edgesBefore = await T(() => DATA.edges.length);
+  await page.locator("#tlB").click(); await page.waitForTimeout(1500);
+  const boxes = await T(() => document.querySelectorAll(".n").length);
+  const first = await T(() => window.__timelapse.state());
+  await shot("4-timelapse-start");
+  await T(() => window.__timelapse.seek(Math.floor(window.__timelapse.steps / 2))); await shot("5-timelapse-middle");
+  const last = await T(() => { window.__timelapse.seek(window.__timelapse.steps - 1); return window.__timelapse.state(); });
+  await shot("6-timelapse-end");
+  check("the time-lapse starts small", first.shown.length < last.shown.length, `step 1: ${first.shown.length} boxes, last step: ${last.shown.length}`);
+  check("its last step is today's map", last.shown.length === boxes && last.ghosts.length === 0 && last.edges === edgesBefore,
+        `${last.shown.length} of ${boxes} boxes, ${last.edges} of ${edgesBefore} arrows`);
+  const again = await T(() => { const t = window.__timelapse; t.seek(70); const a = JSON.stringify(t.state()); t.seek(10); t.seek(70); return a === JSON.stringify(t.state()); });
+  check("seeking forward and back gives the same picture", again);
+  const cameo = await T(async () => {
+    const t = window.__timelapse, at = TIMELINE.frames.findIndex((f) => f.flows_born.some((id) => t.cameos.includes(id)));
+    if (at < 1) return "no flow to play";
+    document.getElementById("tlxS").value = "4"; document.getElementById("tlxS").dispatchEvent(new Event("change"));
+    t.seek(at - 1); t.play();
+    for (let k = 0; k < 80; k++) { await new Promise((r) => setTimeout(r, 50)); if (document.querySelector(".n[data-flow]")) { t.pause(); return document.getElementById("tlxT").textContent; } }
+    t.pause(); return "";
+  });
+  if (cameo !== "no flow to play") check("playing reaches a flow and plays it on the map", cameo.startsWith("Now possible:"), cameo);
+  const opened = await T(async () => { const t = window.__timelapse; t.seek(40); document.getElementById("tlxO").click();
+    await new Promise((r) => setTimeout(r, 1500)); return document.body.classList.contains("hist") && !document.body.classList.contains("tlx"); });
+  check("Open commit shows that commit in the commit timeline", opened);
+  await page.keyboard.press("Escape"); await page.waitForTimeout(400);
+  await page.locator("#tlB").click(); await page.waitForTimeout(1200);
+  await page.keyboard.press("Escape"); await page.waitForTimeout(1200);
+  const back = await T(() => ({ edges: DATA.edges.length, hidden: document.querySelectorAll(".n.tl-off,.n.tl-ghost").length, bar: getComputedStyle(document.getElementById("tlx")).display }));
+  check("Esc leaves the time-lapse and restores today's map", back.edges === edgesBefore && back.hidden === 0 && back.bar === "none", JSON.stringify(back));
+  check(`the time-lapse has one step per commit`, steps === (await T(() => DATA.history?.commits?.length)), `${steps} steps`);
+}
+
 check("no page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 console.log(results.join("\n"));
 await browser.close();

@@ -141,6 +141,13 @@ are left out and listed, never shipped half-checked; `--require-review` also lea
 without a review. The flow panel shows each trace's verdict ("Checked/Corrected/Flagged by a second
 reader") and the Flows list marks flagged ones. Ship both files when the owner is still deciding.
 
+### 6b. Time-lapse (optional)
+Add `--timelapse` to `build_map.py`: a **Time-lapse** button plays the repo growing, one step per
+first-parent commit (one per merged PR), on today's map. Boxes appear with their first file and pulse
+when changed; each traced flow plays once when all its files exist (only the full flows when there are
+more than 12). `scripts/timeline.py` works out the steps and stops if replaying the history doesn't
+add up to today's map exactly.
+
 ### 7. Check it in a browser
 ```bash
 cd checks && npm install && npx playwright install chromium && node check-map.mjs <dir>/<name>-flows.html

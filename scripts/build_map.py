@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import pathlib
 import shutil
 import subprocess
@@ -56,11 +57,12 @@ def patch_viewer(tool: pathlib.Path) -> None:
         '<div id="codeB"></div></div>',
     )
     swap("Double-click a box to open it. Drag to move.", "Press / to search. Double-click a box to open it. Drag to move.")
-    swap("<script>const DATA=/*__DATA__*/null</script>", "<script>const FLOWS=/*__FLOWS__*/null</script>\n<script>const DATA=/*__DATA__*/null</script>")
+    swap("<script>const DATA=/*__DATA__*/null</script>", "<script>const FLOWS=/*__FLOWS__*/null</script>\n"
+         "<script>const TIMELINE=/*__TIMELINE__*/null</script>\n<script>const DATA=/*__DATA__*/null</script>")
     swap("  renderEdges();\n}\nfunction fitTo(", "  renderEdges(); markFound();\n}\nfunction fitTo(")
     swap('+ btn("Copy for Claude Code", "copy");', '+ btn(isFile ? "View the code" : "Details and connections", "view") + btn("Copy for Claude Code", "copy");')
     swap('if (act === "diff") { showDiff', 'if (act === "view") { viewCode(id); return; }\n  if (act === "diff") { showDiff')
-    swap("(async () => {\n  pos = await layout();", (ADDON / "map-addon.js").read_text() + "\n(async () => {\n  pos = await layout();")
+    swap("(async () => {\n  pos = await layout();", (ADDON / "map-addon.js").read_text() + "\n" + (ADDON / "timelapse.js").read_text() + "\n(async () => {\n  pos = await layout();")
     viewer.write_text(html)
 
     # The build copies only fields it knows: let boxes carry `direction` (layout) and `ref` (file:line).
@@ -149,11 +151,16 @@ def main() -> None:
     ap.add_argument("--flows", type=pathlib.Path)
     ap.add_argument("--name", default="code-map")
     ap.add_argument("--no-history", action="store_true", help="leave the commit timeline and its diffs out of the files")
+    ap.add_argument("--timelapse", action="store_true", help="add the time-lapse player: the whole history, one step per first-parent commit")
     ap.add_argument("--require-review", action="store_true", help="leave out groups whose traces lack a second reader's verdict (review.py)")
     args = ap.parse_args()
     tool, repo = args.atlas.resolve() / "skills/atlas", args.repo.resolve()
     patch_viewer(tool)
+    if args.timelapse and args.no_history:
+        sys.exit("--timelapse needs the history: leave out --no-history")
     command = ["node", str(tool / "build.mjs"), ".atlas/model.json", "--summary"] + (["--no-history"] if args.no_history else [])
+    if args.timelapse:
+        command += ["--commits", "1000000"]  # the commit timeline must hold every step the time-lapse can open
     build = subprocess.run(command, cwd=repo, capture_output=True, text=True)
     if build.returncode:
         sys.exit(build.stderr or build.stdout)
@@ -161,8 +168,17 @@ def main() -> None:
 
     traces = load_flows(args.flows.resolve(), repo, args.require_review) if args.flows else []
     page = (repo / ".atlas/atlas.html").read_text()
-    if page.count(ELK_TAG) != 1 or page.count("const FLOWS=/*__FLOWS__*/null") != 1:
+    if page.count(ELK_TAG) != 1 or page.count("const FLOWS=/*__FLOWS__*/null") != 1 or page.count("const TIMELINE=/*__TIMELINE__*/null") != 1:
         sys.exit("the built page doesn't have the expected script tags")
+    if args.timelapse:
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        import timeline  # noqa: E402
+
+        data = json.loads(re.search(r"const DATA=(\{.*?\})</script>", page, re.S).group(1))
+        model = json.loads((repo / ".atlas/model.json").read_text())
+        frames = timeline.build(data, timeline.first_parent_log(repo), {t["id"]: {s["file"] for s in t["steps"]} for t in traces}, model, repo)
+        page = page.replace("const TIMELINE=/*__TIMELINE__*/null", "const TIMELINE=" + safe(json.dumps({"frames": frames}, separators=(",", ":"))))
+        print(f"time-lapse: {len(frames)} steps, 0 -> {frames[-1]['files']} files, flows possible at {sum(1 for f in frames if f['flows_born'])} steps")
     elk_cache = pathlib.Path.home() / ".cache/atlas-flows/elk.bundled.js"
     if not elk_cache.exists():
         elk_cache.parent.mkdir(parents=True, exist_ok=True)
