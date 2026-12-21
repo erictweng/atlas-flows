@@ -91,5 +91,5 @@
 .n.tl-born{animation:tl-born .45s cubic-bezier(.2,.8,.3,1.2)}
 .n.tl-pulse{animation:tl-pulse .6s ease-out}
 @keyframes tl-born{from{opacity:0;transform:scale(.85)}to{opacity:1;transform:none}}
-@keyframes tl-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--acc) calc(40% + var(--tl-heat,0) * 60%),transparent)}100%{box-shadow:0 0 0 calc(6px + var(--tl-heat,0) * 18px) transparent}}
+@keyframes tl-pulse{0%{box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) calc(35% + var(--tl-heat,0) * 65%),transparent)}100%{box-shadow:0 0 0 3px transparent}}
 @media (prefers-reduced-motion: reduce){.n.tl-off,.n.tl-ghost{transition:none}.n.tl-born,.n.tl-pulse{animation:none}}

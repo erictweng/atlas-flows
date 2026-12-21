@@ -29,17 +29,25 @@ const done = new Promise((resolve, reject) => ffmpeg.on("close", (code) => (code
 let frames = 0;
 const write = (buf) => new Promise((resolve) => (ffmpeg.stdin.write(buf) ? resolve() : ffmpeg.stdin.once("drain", resolve)));
 
-// One video frame: ease the camera toward `target` (a box in map coordinates), put every running animation at
-// `ms` into itself, and take the picture. The bar at the bottom stays out of the framing.
-async function frame(target, ms, ease = 0.18) {
-  await page.evaluate(({ target, ms, ease }) => {
+// One video frame: ease the camera toward `target` (a box in map coordinates), advance the page's animations by
+// one frame on a virtual clock, and take the picture. Each animation keeps its own start time, so one that
+// outlasts a step carries on into the next instead of starting over.
+await page.evaluate(() => { window.__rec = { now: 0, start: new WeakMap() }; });
+async function frame(target, ease = 0.18) {
+  await page.evaluate(({ target, ease, dt }) => {
     window.__timelapse.camera(target, ease);
-    for (const a of document.getAnimations()) { a.pause(); a.currentTime = Math.min(ms, (a.effect?.getComputedTiming().endTime ?? ms)); }
-  }, { target, ms, ease });
+    const rec = window.__rec;
+    rec.now += dt;
+    for (const a of document.getAnimations()) {
+      if (!rec.start.has(a)) rec.start.set(a, rec.now - dt);
+      a.pause();
+      a.currentTime = Math.min(rec.now - rec.start.get(a), a.effect?.getComputedTiming().endTime ?? Infinity);
+    }
+  }, { target, ease, dt: 1000 / fps });
   await write(await page.screenshot({ type: "png" }));
   frames++;
 }
-const hold = async (n, target) => { for (let k = 0; k < n; k++) await frame(target, 1e6); };
+const hold = async (n, target) => { for (let k = 0; k < n; k++) await frame(target); };
 
 const per = Math.max(2, Math.round((seconds * fps) / steps));
 // Where the camera should be at each step: around everything shown over the next few steps, so it pulls
@@ -55,19 +63,19 @@ await hold(fps * 2, ahead[0]);
 for (let i = 1; i < steps; i++) {
   await page.evaluate((i) => window.__timelapse.seekAnimated(i), i);
   const n = (await page.evaluate((i) => window.__timelapse.changed(i), i)) ? per : Math.max(1, Math.round(per / 3));
-  for (let k = 0; k < n; k++) await frame(ahead[i], (k * 1000) / fps, 0.12);
+  for (let k = 0; k < n; k++) await frame(ahead[i], 0.12);
   if (flows) for (const id of await page.evaluate((i) => window.__timelapse.born(i), i)) {
     const box = await page.evaluate((id) => window.__timelapse.cameoFrame(id), id);
     const count = await page.evaluate((id) => window.__timelapse.cameoSteps(id), id);
     await page.evaluate((id) => window.__timelapse.cameoStep(id, 0), id);
-    for (let r = 0; r < Math.round(fps * 0.5); r++) await frame(box, 1e6, 0.2);   // fly in
+    for (let r = 0; r < Math.round(fps * 0.5); r++) await frame(box, 0.2);   // fly in
     for (let k = 1; k < count; k++) {
       await page.evaluate(({ id, k }) => window.__timelapse.cameoStep(id, k), { id, k });
-      for (let r = 0; r < 2; r++) await frame(box, 1e6, 0.3);
+      for (let r = 0; r < 2; r++) await frame(box, 0.3);
     }
     await hold(Math.round(fps * 0.6), box);
     await page.evaluate(() => window.__timelapse.cameoClear());
-    for (let r = 0; r < Math.round(fps * 0.5); r++) await frame(ahead[i], 1e6, 0.2);  // fly back out
+    for (let r = 0; r < Math.round(fps * 0.5); r++) await frame(ahead[i], 0.2);  // fly back out
   }
   if (i % 25 === 0) console.log(`step ${i} of ${steps - 1}, ${frames} frames`);
 }

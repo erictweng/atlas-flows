@@ -97,6 +97,24 @@ if (await page.evaluate(() => !!window.__timelapse)) {
   check("the time-lapse starts small", first.shown.length < last.shown.length, `step 1: ${first.shown.length} boxes, last step: ${last.shown.length}`);
   check("its last step is today's map", last.shown.length === boxes && last.ghosts.length === 0 && last.edges === edgesBefore,
         `${last.shown.length} of ${boxes} boxes, ${last.edges} of ${edgesBefore} arrows`);
+  // Boxes only grow while it plays: replay the first 40 steps on a frame-by-frame clock (as the video recorder
+  // does) and look for any shown box that gets narrower or fainter from one frame to the next.
+  const steady = await T(() => {
+    const t = window.__timelapse, rec = { now: 0, start: new WeakMap() }, dt = 1000 / 30, bad = [];
+    const tick = () => { rec.now += dt; for (const a of document.getAnimations()) { if (!rec.start.has(a)) rec.start.set(a, rec.now - dt); a.pause();
+      a.currentTime = Math.min(rec.now - rec.start.get(a), a.effect?.getComputedTiming().endTime ?? Infinity); } };
+    const look = () => new Map([...document.querySelectorAll(".n:not(.tl-off)")].map((e) => [e.dataset.id, [e.getBoundingClientRect().width, +getComputedStyle(e).opacity]]));
+    t.seek(0); let last = look();
+    for (let i = 1; i <= Math.min(40, t.steps - 1); i++) {
+      t.seekAnimated(i);
+      for (let k = 0; k < 6; k++) { tick(); const now = look();
+        for (const [id, [w, o]] of now) { const was = last.get(id); if (was && (w < was[0] - 1 || o < was[1] - 0.05)) bad.push(`step ${i}: ${id}`); }
+        last = now; }
+    }
+    document.getAnimations().forEach((a) => a.finish());
+    return bad;
+  });
+  check("boxes never shrink or fade while it plays", steady.length === 0, steady.slice(0, 3).join(", "));
   const again = await T(() => { const t = window.__timelapse; t.seek(70); const a = JSON.stringify(t.state()); t.seek(10); t.seek(70); return a === JSON.stringify(t.state()); });
   check("seeking forward and back gives the same picture", again);
   const cameo = await T(async () => {

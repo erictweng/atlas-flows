@@ -79,6 +79,7 @@ if (TL_DATA) {
   // Open boxes wrap only their children shown so far (deepest first), so their outlines grow with the code.
   // The children never move; Esc (a repaint) gives every box its real size back.
   const fitted = new Map();
+  let wasShown = new Set(); // boxes shown before this seek: only they animate to a new size
   function wrapOpenBoxes() {
     fitted.clear();
     const order = [...els.keys()].filter((id) => id !== D.root && isOpen(id) && TL.vis.has(id)).sort((a, b) => chains.get(b).length - chains.get(a).length);
@@ -88,14 +89,18 @@ if (TL_DATA) {
       const x = Math.min(...rs.map((r) => r.x)) - 20, y = Math.min(...rs.map((r) => r.y)) - 50;
       const r = { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) + 20 - x, h: Math.max(...rs.map((r) => r.y + r.h)) + 20 - y };
       fitted.set(id, r);
+      // A box that was hidden takes its size at once: no sliding in from an older size.
+      const first = !wasShown.has(id);
+      if (first) el.style.transition = "none";
       Object.assign(el.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
+      if (first) { void el.offsetWidth; el.style.transition = ""; }
     }
   }
   function seek(i, animate = false) {
     TL.at = Math.max(0, Math.min(F.length - 1, i));
     ready(); TL.vis = VIS[TL.at]; TL.ever = EVER[TL.at];
     D.edges = edgesAt(TL.at, TL.vis);
-    renderEdges(); tlPaint(animate); wrapOpenBoxes();
+    renderEdges(); tlPaint(animate); wrapOpenBoxes(); wasShown = new Set(TL.vis);
     const fr = F[TL.at];
     $("tlxR").value = TL.at;
     $("tlxT").textContent = `${day(fr.date)} · ${fr.pr ? "#" + fr.pr + " " : ""}${fr.title}`;
@@ -137,7 +142,7 @@ if (TL_DATA) {
     TL.saved = new Set(open);
     // Show the groups (the boxes that hold files) and everything above them; keep the groups themselves closed.
     open = new Set([D.root, ...D.nodes.filter((n) => (kids.get(n.id) || []).some((c) => N.get(c).kind !== "file")).map((n) => n.id)]);
-    TL.on = true; document.body.classList.add("tlx");
+    TL.on = true; document.body.classList.add("tlx"); wasShown = new Set();
     await refresh(); fitAll(); seek(0);
   }
   async function exit() {
