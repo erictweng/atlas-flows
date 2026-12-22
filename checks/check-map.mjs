@@ -55,7 +55,9 @@ if (total) {
   await page.keyboard.press("Enter");
   await page.waitForTimeout(2200);
   const badges = await page.evaluate(() => [...document.querySelectorAll(".n[data-flow]")].length);
-  check("playing a flow numbers its boxes on the map", badges >= 2, `${first}: ${badges} boxes marked`);
+  // as many numbered boxes as the flow touches places (a one-file repo's flows touch one); always at least one
+  const places = await page.evaluate((title) => new Set(FLOWS.find((t) => t.title === title).steps.map((s) => s.file).filter((f) => DATA.nodes.some((n) => n.kind === "file" && n.path === f))).size, first);
+  check("playing a flow numbers its boxes on the map", badges >= Math.min(2, places) && badges >= 1, `${first}: ${badges} boxes marked, ${places} places in the flow`);
   check("the flow panel lists the steps", (await panel.locator(".steps li").count()) >= 3);
   await shot("3-flow");
   await page.keyboard.press("Escape");
