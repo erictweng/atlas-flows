@@ -4,7 +4,7 @@
 
 Writes into <out>/host (a small git repo, so the map builder can read it):
   openapi.json          the contract, one key per line, so every route and field has a line to point at
-  .atlas/model.json     one system, "<name> (contract only)", holding the contract file
+  .atlas/model.json     one system, "<name>" marked contract only, holding the contract file
 and next to it:
   <out>/entries.json    every route as an entry point: {id: "GET /x", file: "openapi.json", line}
   <out>/types.json      every schema as a proposal `types` entry (origin "api"), ready to paste into a proposal
@@ -98,10 +98,10 @@ def main() -> None:
     (host / ".atlas").mkdir(parents=True)
     (host / "openapi.json").write_text(text + "\n")
     found, kinds = routes(doc, text), types(doc)
-    model = {"name": name, "publish": False, "editorUrl": "", "open": ["world", "api"], "root": {"id": "world", "kind": "world", "name": name, "children": [
-        {"id": "api", "kind": "system", "name": f"{name} (contract only)",
-         "summary": f"Known from its OpenAPI document alone: {len(found)} routes, {len(kinds)} types. Its code and storage are not known.",
-         "children": [{"id": "contract", "name": "API contract", "summary": f"{len(found)} routes and {len(kinds)} types, as the API publishes them",
+    model = {"name": name, "publish": False, "editorUrl": "", "open": ["world", "api"], "extensions": [".json"], "root": {"id": "world", "kind": "world", "name": name, "children": [
+        {"id": "api", "kind": "system", "name": name,
+         "summary": "Contract only",
+         "children": [{"id": "contract", "name": "API contract (openapi.json)", "summary": f"{len(found)} routes and {len(kinds)} types, as the API publishes them. Its code and storage are not known",
                        "paths": ["openapi.json"]}]}]}, "links": []}
     (host / ".atlas/model.json").write_text(json.dumps(model, indent=1))
     for git in (["init", "-q"], ["add", "-A"], ["-c", "user.name=atlas", "-c", "user.email=atlas@localhost", "commit", "-qm", "API contract"]):

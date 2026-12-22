@@ -50,7 +50,7 @@ class OpenApiHost(unittest.TestCase):
     def test_the_host_is_a_repo_with_a_model_and_a_proposal_can_attach(self):
         host = self.tmp / "api/host"
         self.assertTrue((host / ".git").is_dir() and (host / ".atlas/model.json").is_file())
-        self.assertIn("contract only", json.loads((host / ".atlas/model.json").read_text())["root"]["children"][0]["name"])
+        self.assertEqual("Contract only", json.loads((host / ".atlas/model.json").read_text())["root"]["children"][0]["summary"])
         self.assertEqual(proposal_check.route_matches("PATCH /items/{id}", self.entries), {"PATCH /items/{item_id}"})
         # the generated types pass the API check as they are (the host's own openapi.json is picked up without a flag)
         p = proposal_check.Proposal({"types": list(self.types.values())}, host, self.entries, self.tmp)

@@ -33,6 +33,13 @@ function headNeed(n, width) {
   const lines = n.summary ? lineCount(n.summary, avail, FIT.sum, name + 10) : 1;
   return Math.ceil(10 + 22 + (lines - 1) * 17 + 22);
 }
+// The least width of an open box: its name on one line plus the first word of its summary (the page puts no
+// break between the two, so that word never wraps), with the side padding.
+function headMin(id) {
+  const n = N.get(id); if (id === D.root || !n) return 0;
+  const first = String(n.summary || "").split(/\s+/)[0];
+  return Math.ceil(textWidth(n.name || "", FIT.head) + (first ? 10 + textWidth(first + " ", FIT.sum) : 0) + 40);
+}
 // After a first layout: give every open box the header room its words need. True if anything changed.
 function fitHeads(raw) {
   let changed = false;

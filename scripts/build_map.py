@@ -67,6 +67,9 @@ def patch_viewer(tool: pathlib.Path) -> None:
     # header room for their wrapped summary, and boxes joined by a labelled arrow leave room for the label.
     swap("  return [214, 76];\n}", "  return leafSize(n);\n}")
     swap("const top = id === D.root ? 20 : 50;", "const top = id === D.root ? 20 : headTop(id);")
+    # an open box is never narrower than its own name
+    swap('"elk.padding": `[top=${top},left=18,bottom=18,right=18]`,',
+         '"elk.padding": `[top=${top},left=18,bottom=18,right=18]`, "elk.nodeSize.constraints": "MINIMUM_SIZE", "elk.nodeSize.minimum": `(${headMin(id)},0)`,')
     swap("const top = isOpen(n.id) && n.id !== D.root ? 50 : 20;", "const top = isOpen(n.id) && n.id !== D.root ? headTop(n.id) : 20;")
     swap("async function layout() { raw = await elk.layout(graph()); return place(); }",
          "async function layout() { headTops.clear(); raw = await elk.layout(graph()); if (fitHeads(raw)) raw = await elk.layout(graph()); return place(); }")

@@ -62,6 +62,29 @@ class BuildTest(unittest.TestCase):
                 self.assertEqual((step["file"], step["line"]), ("app.py", 14))
         self.assertEqual(change["ends"]["returns"], "Writes Item.due")
 
+    def test_each_store_is_a_box_beside_the_file_that_holds_it(self):
+        model = proposal_build.add_to_model(HOST, self.proposal)
+        host = model["root"]["children"][0]
+        store = next(c for c in host["children"] if c["id"] == "store:due-board:items")
+        self.assertEqual((store["kind"], store["ref"], store["summary"]), ("datastore", "app.py:4", "Holds Item · in memory"))
+        self.assertIn({"from": "app.py", "to": "store:due-board:items", "label": "keeps"}, model["links"])
+
+    def test_steps_carry_their_data_and_store_steps_sit_on_the_store(self):
+        see, change = proposal_build.planned_traces(self.proposal)
+        self.assertEqual((see["steps"][1]["out"], see["steps"][3]["in"], see["steps"][3]["changes"]), ("request: GET /items", "Item[]", ["rows"]))
+        saved = change["steps"][2]
+        self.assertEqual((saved["box"], saved["file"], saved["line"], saved["changes"]), ("store:due-board:items", "app.py", 14, ["Item.due"]))
+        self.assertNotIn("planned", saved)  # a real step: its code still shows
+
+    def test_page_summary_carries_the_data_dictionary_and_overview(self):
+        info = proposal_build.summary(self.proposal, {"quoted": 10, "assumed": 1})
+        self.assertEqual([t["name"] for t in info["types"]], ["Item", "DateChange"])
+        self.assertEqual(info["state"][0]["box"], "p:due-board:list")
+        self.assertEqual(info["stores"]["store:due-board:items"]["holds"], ["Item"])
+        self.assertEqual(info["overview"]["problem"]["text"], "People miss due dates.")
+        self.assertEqual([f["id"] for f in info["flows"]], ["due-board--see-the-list", "due-board--change-a-date"])
+        self.assertFalse(info["contract_only"])
+
     def test_page_summary_has_counts_questions_and_no_code(self):
         info = proposal_build.summary(self.proposal, {"quoted": 10, "assumed": 1})
         self.assertEqual((info["quoted"], info["assumed"], len(info["questions"])), (10, 1, 1))

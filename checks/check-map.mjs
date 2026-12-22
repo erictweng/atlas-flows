@@ -29,7 +29,7 @@ check("the code is inside the file", data.source > 0, `${data.source} files`);
 await shot("1-top");
 
 // 2. Search finds a file by name, opens the map down to it and shows its code.
-const target = await page.evaluate(() => DATA.nodes.find((n) => n.kind === "file" && n.lines > 30));
+const target = await page.evaluate(() => DATA.nodes.find((n) => n.kind === "file" && n.lines > 30) || DATA.nodes.find((n) => n.kind === "file"));
 await page.keyboard.press("/");
 await input.fill(target.name.split("/").pop());
 const row = list.locator("button", { hasText: target.path }).first();
@@ -208,6 +208,71 @@ if (await page.evaluate(() => typeof PROPOSALS !== "undefined" && Array.isArray(
   check("the switch hides every proposal and its arrows, and brings them back", P.before.boxes > 0 && P.before.edges > 0 && P.hidden.boxes === 0 && P.hidden.edges === 0
         && P.hidden.used === 0 && JSON.stringify(P.after) === JSON.stringify(P.before), JSON.stringify([P.before, P.hidden, P.after]));
   await shot("8-proposal");
+
+  // 7. The data side of a plan: the overview, what moves at each step, type cards, storage, plan vs built.
+  const Dt = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)), api = window.__plans, out = { overview: [], io: [], cards: [], chips: [], stores: [], built: [], steps: 0, chipN: 0 };
+    const clean = (x) => String(x).replace(/^[a-z ]+:\s*/, ""), R = (el) => el.getBoundingClientRect();
+    for (const p of PROPOSALS) {
+      api.overview(); await wait(80);
+      const lead = document.querySelector("#overview .lead")?.textContent, plays = [...document.querySelectorAll("#overview ol.flows button[data-play]")];
+      if (p.overview?.problem && lead !== p.overview.problem.text) out.overview.push(`${p.name}: the problem isn't shown`);
+      if (plays.length !== p.flows.length) out.overview.push(`${p.name}: ${plays.length} of ${p.flows.length} flows listed`);
+      if (document.querySelectorAll("#overview details.tyd").length !== p.types.length) out.overview.push(`${p.name}: not every type is listed`);
+      if (plays[0]) { plays[0].click(); await wait(500); if (api.flow()?.id !== p.flows[0].id) out.overview.push(`${p.name}: pressing a flow doesn't play it`); }
+      const typeNames = new Set(p.types.map((t) => t.name));
+      for (const f of p.flows) {
+        await api.play(f.id, 0); await wait(120);
+        const steps = api.flow().steps;
+        for (let i = 0; i < steps.length; i++) {
+          const st = steps[i]; if (!(st.in || st.out || st.uses || st.changes)) continue;
+          out.steps++; api.go(i); await wait(70);
+          const li = document.querySelector("#codeM li.cur"), io = li?.querySelector("em.io")?.textContent || "", where = `${f.id} step ${i + 1}`;
+          for (const k of ["in", "out"]) if (st[k] && !io.includes(st[k])) out.io.push(`${where}: ${k} not shown`);
+          const cards = new Map([...(li?.querySelectorAll(".ty") || [])].map((e) => [e.dataset.type, e]));
+          for (const [key, cls] of [["uses", "hit"], ["changes", "chg"]]) for (const name of st[key] || []) {
+            const dot = name.lastIndexOf("."), owner = name.slice(0, dot), field = name.slice(dot + 1);
+            if (!typeNames.has(owner)) { if (!li.querySelector(".st b") || ![...li.querySelectorAll(".st b")].some((b) => b.textContent === name)) out.cards.push(`${where}: state ${name} not shown`); continue; }
+            const rows = [...(cards.get(owner)?.querySelectorAll(`tr.${cls}`) || [])].map((r) => r.cells[0].textContent.replace("?", ""));
+            if (!rows.includes(field) && !(cls === "hit" && [...(cards.get(owner)?.querySelectorAll("tr.chg") || [])].some((r) => r.cells[0].textContent.replace("?", "") === field))) out.cards.push(`${where}: ${name} not marked on its type card`);
+          }
+          if (st.store && !document.querySelector(`.n[data-id="${CSS.escape(st.box)}"]`)?.dataset.flow) out.stores.push(`${where}: its store box isn't numbered`);
+          const prev = steps[i - 1], a = prev && api.box(prev) && api.rep(api.box(prev)), b = api.box(st) && api.rep(api.box(st));
+          if (st.in && a && b && a !== b) {
+            out.chipN++;
+            const chip = document.getElementById("dflow");
+            if (!chip || !chip.textContent.includes(clean(st.in).slice(0, 40))) { out.chips.push(`${where}: no chip saying ${clean(st.in)}`); continue; }
+            const c = R(chip.querySelector("rect"));
+            for (const id of [a, b]) { const r = R(document.querySelector(`.n[data-id="${CSS.escape(id)}"]`)), name = document.querySelector(`.n[data-id="${CSS.escape(id)}"] .nm, .n[data-id="${CSS.escape(id)}"] b`);
+              const t = name ? R(name) : null; if (t && Math.min(c.right, t.right) - Math.max(c.left, t.left) > 2 && Math.min(c.bottom, t.bottom) - Math.max(c.top, t.top) > 2) out.chips.push(`${where}: the chip covers the name of ${id}`); }
+          }
+        }
+      }
+      for (const [id, st] of Object.entries(p.stores || {})) {
+        if (!document.querySelector(`.n[data-id="${CSS.escape(id)}"]`)) { out.stores.push(`${st.name}: not a box on the map`); continue; }
+        await api.viewCode(id); await wait(60);
+        for (const name of st.holds) if (![...document.querySelectorAll("#codeM .ty")].some((e) => e.dataset.type === name)) out.stores.push(`${st.name}: doesn't show ${name}`);
+      }
+      if (p.built) {
+        out.hasBuilt = true;
+        for (const [id, st] of Object.entries(p.built.parts)) { const el = document.querySelector(`.n[data-id="${CSS.escape(id)}"]`); if (el && el.dataset.built !== st.status) out.built.push(`${id}: not marked ${st.status}`); }
+        const bar = document.getElementById("plansB")?.textContent || "";
+        if (!bar.includes(`${p.built.counts.built} built`) || !bar.includes(`${p.built.counts.missing} missing`)) out.built.push("the banner doesn't count built / missing");
+      }
+      out.storeN = (out.storeN || 0) + Object.keys(p.stores || {}).length; out.typeN = (out.typeN || 0) + p.types.length;
+    }
+    document.getElementById("codeX").click();
+    return out;
+  });
+  if (Dt.typeN) {
+    check("the overview shows the problem, every planned flow (pressing one plays it) and every type", Dt.overview.length === 0, Dt.overview.slice(0, 2).join("; "));
+    check(`every step that names data shows what it takes in and gives out (${Dt.steps} steps)`, Dt.io.length === 0 && Dt.steps > 0, Dt.io.slice(0, 2).join("; "));
+    check("the current step's type cards mark the fields it reads and changes, and the state it touches", Dt.cards.length === 0, Dt.cards.slice(0, 3).join("; "));
+    check(`a chip on the map says what moves into the step (${Dt.chipN} moves)`, Dt.chips.length === 0 && Dt.chipN > 0, Dt.chips.slice(0, 3).join("; "));
+    check(`storage is on the map: each store is a box showing its types, numbered by the steps that touch it (${Dt.storeN} stores)`, Dt.stores.length === 0, Dt.stores.slice(0, 3).join("; "));
+    if (Dt.hasBuilt) check("plan vs built: each planned part is marked built, different or missing, and the banner counts them", Dt.built.length === 0, Dt.built.slice(0, 3).join("; "));
+    await shot("9-plan-data");
+  }
 }
 
 // 5. Words fit inside their boxes, and arrow labels sit clear of boxes: at the first view, and with every box that

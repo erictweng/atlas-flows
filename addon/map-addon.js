@@ -214,7 +214,7 @@ function showFlow() {
     ? `<p class="w">Planned flow · proposal ${esc(t.proposal)} · not built${t.entries.some((e) => !e.startsWith("planned:")) ? ` · uses <span class="mono">${esc(t.entries.join("  +  "))}</span>` : ""}</p><p>${esc(t.sentence)}</p>`
     : `<p class="w mono">${esc(t.entries.join("  +  "))}${t.level === "full" ? " · full trace" : ""}</p><p>${esc(t.sentence)}</p>`;
   if (t.review) html += `<p class="rv ${esc(t.review.verdict)}"><b>${REVIEWED[t.review.verdict] || "Reviewed"}</b>${t.review.note ? `: ${esc(t.review.note)}` : ""}</p>`;
-  html += `<ol class="steps">${t.steps.map((s, i) => `<li data-step="${i}"${i === flowAt ? ' class="cur"' : ""}><b>${i + 1}</b><span><i>${LAYER[s.layer] || esc(s.layer)}</i>${esc(s.does)}<small>${stepWhere(s)}${stepBox(s) ? "" : " · not a box on the map"}</small></span></li>`).join("")}</ol>`;
+  html += `<ol class="steps">${t.steps.map((s, i) => `<li data-step="${i}"${i === flowAt ? ' class="cur"' : ""}><b>${i + 1}</b><span><i>${LAYER[s.layer] || esc(s.layer)}</i>${esc(s.does)}<small>${stepWhere(s)}${stepBox(s) ? "" : " · not a box on the map"}</small>${stepData(s, i === flowAt)}</span></li>`).join("")}</ol>`;
   const tables = (t.ends.tables || []).map((x) => (N.has("t:" + x.name) ? `<button type="button" data-go="t:${esc(x.name)}">${esc(x.name)} · ${esc(x.how)}</button>` : `<span>${esc(x.name)} · ${esc(x.how)}</span>`)).join("");
   if (tables) html += `<div class="c"><span class="l">Tables</span>${tables}</div>`;
   for (const o of t.ends.outside || []) html += `<div class="c"><span class="l">Outside</span><span class="t"><b>${esc(o.name)}</b>: ${esc(o.how || "")}</span></div>`;

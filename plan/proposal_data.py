@@ -266,7 +266,8 @@ def check_field_coverage(p) -> list[str]:
         loaded |= set(flow.get("writes", []))
         for name in flow.get("reads", []):
             item = data.state.get(name)
-            if name in loaded or data.type_of(name) in data.held or (item and (item.get("derived") or "initial" in item)):
+            served = data.types.get(data.type_of(name) or "", {}).get("origin") == "api"  # the API itself serves its own types
+            if name in loaded or served or data.type_of(name) in data.held or (item and (item.get("derived") or "initial" in item)):
                 continue
             if data.resolve(name) is None:
                 problems.append(f"flow {flow.get('id')}: reads {name}, which no earlier flow loads, no store holds, and has no initial value")
