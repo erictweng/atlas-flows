@@ -6,7 +6,10 @@ the spec line it comes from (or says why it is assumed), and every point where i
 names a real file:line that this script reads. Nothing here runs the code.
 
     python plan/proposal_check.py --proposal <proposal.json> --host <real repo> --entries <entries.json> \\
-        --spec-root <folder the spec paths start from> [--json]
+        --spec-root <folder the spec paths start from> [--openapi <openapi.json>] [--json]
+
+--openapi is the host API's own contract; types marked origin "api" are checked against it field by field.
+A host made by plan/openapi_host.py carries its openapi.json, which is then used without the flag.
 
 <entries.json> is the host's list_entries.py output. Exit 0 when clean, 1 with a list of problems.
 
@@ -26,6 +29,9 @@ The shape (keys not listed are ignored):
   not_drawn: [{spec_flow, why}]                             spec flows deliberately left off the map
   questions: [{id, q, why, answer?}]                        open points, asked in one numbered message
 
+  types, state, stores, unused, overview, and each step's in / out / uses / changes / store: the data side,
+  described and checked in plan/proposal_data.py
+
   GROUND = {"source": "<spec path>:<line>", "quote": "<words copied from that line>"} or {"assumed": "<why>"}
 """
 from __future__ import annotations
@@ -40,6 +46,7 @@ import tempfile
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import list_entries  # noqa: E402
+import proposal_data  # noqa: E402
 from verify import LAYERS, squash  # noqa: E402
 
 PART_KINDS = {"screen", "client", "service", "store", "test"}
@@ -47,8 +54,11 @@ WRITE_LAYERS = {"store", "database"}
 
 
 class Proposal:
-    def __init__(self, data: dict, host: pathlib.Path, entries: list[dict], spec_root: pathlib.Path):
+    def __init__(self, data: dict, host: pathlib.Path, entries: list[dict], spec_root: pathlib.Path, openapi: dict | None = None):
         self.d, self.host, self.spec_root = data, host, spec_root
+        if openapi is None and (pathlib.Path(host) / "openapi.json").is_file():
+            openapi = json.loads((pathlib.Path(host) / "openapi.json").read_text())
+        self.openapi = openapi
         self.entries = {e["id"]: e for e in entries}
         self.parts = {p.get("id"): p for p in data.get("parts", [])}
         self.attachments = {a.get("id"): a for a in data.get("attachments", [])}
@@ -280,21 +290,6 @@ def check_coverage(p: Proposal) -> list[str]:
     return problems
 
 
-def check_data(p: Proposal) -> list[str]:
-    """A flow that writes goes through a store or database step; everything read is written by some
-    flow or already held by the host (host_data)."""
-    problems = []
-    written = {w for f in p.flows for w in f.get("writes", [])}
-    held = {h.get("name") for h in p.d.get("host_data", [])}
-    for flow in p.flows:
-        if flow.get("writes") and not any(s.get("layer") in WRITE_LAYERS for s in flow.get("steps", [])):
-            problems.append(f"flow {flow.get('id')}: writes {flow['writes']} but no step is a store or database")
-        for name in flow.get("reads", []):
-            if name not in written and name not in held:
-                problems.append(f"flow {flow.get('id')}: reads {name!r}, which no flow writes and host_data doesn't hold")
-    return problems
-
-
 def check_questions(p: Proposal) -> list[str]:
     """Questions say why they matter; a proposal marked ready has every question answered."""
     problems = []
@@ -308,15 +303,15 @@ def check_questions(p: Proposal) -> list[str]:
     return problems
 
 
-CHECKS = [check_shape, check_grounded, check_real, check_crossings, check_coverage, check_data, check_questions]
+CHECKS = [check_shape, check_grounded, check_real, check_crossings, check_coverage, *proposal_data.CHECKS, check_questions]
 
 
-def check(data: dict, host: pathlib.Path, entries: list[dict], spec_root: pathlib.Path) -> tuple[list[str], str]:
-    p = Proposal(data, host, entries, spec_root)
+def check(data: dict, host: pathlib.Path, entries: list[dict], spec_root: pathlib.Path, openapi: dict | None = None) -> tuple[list[str], str]:
+    p = Proposal(data, host, entries, spec_root, openapi)
     problems = [problem for run in CHECKS for problem in run(p)]
     crossing = sum(any("real" in s for s in f.get("steps", [])) for f in p.flows)
     summary = (f"proposal {data.get('name')}: {len(p.parts)} parts, {len(p.attachments)} attachments, {len(p.flows)} flows "
-               f"({crossing} cross into the host), {p.stats['quoted']} quoted, {p.stats['assumed']} assumed, "
+               f"({crossing} cross into the host), {p.stats.get('types', 0)} types ({p.stats.get('fields', 0)} fields), {p.stats['quoted']} quoted, {p.stats['assumed']} assumed, "
                f"{sum(not q.get('answer') for q in data.get('questions', []))} questions open: "
                + ("OK" if not problems else f"{len(problems)} problems"))
     return problems, summary
@@ -328,10 +323,12 @@ def main() -> None:
     ap.add_argument("--host", required=True, type=pathlib.Path, help="the real repo the proposal attaches to")
     ap.add_argument("--entries", required=True, type=pathlib.Path, help="the host's entries.json from list_entries.py")
     ap.add_argument("--spec-root", required=True, type=pathlib.Path, help="the folder the proposal's spec paths start from")
+    ap.add_argument("--openapi", type=pathlib.Path, help="the host API's openapi.json, to check api types against")
     ap.add_argument("--json", action="store_true", help="print {problems, summary} as JSON")
     args = ap.parse_args()
     data = json.loads(args.proposal.read_text())
-    problems, summary = check(data, args.host, json.loads(args.entries.read_text()), args.spec_root)
+    problems, summary = check(data, args.host, json.loads(args.entries.read_text()), args.spec_root,
+                              json.loads(args.openapi.read_text()) if args.openapi else None)
     if args.json:
         print(json.dumps({"problems": problems, "summary": summary}, indent=1))
     else:

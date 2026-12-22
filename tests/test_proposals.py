@@ -42,6 +42,13 @@ SPEC = '''# Due dates board
 ## Files
 - `src/api.ts`: every fetch.
 - `src/List.tsx`: the list and the date input.
+
+## Pitch
+People miss due dates because the list lives in a spreadsheet.
+
+## State
+- `rows: Item[]` in the list, from the load.
+- `DateChange`: `{ due }`, what Save sends.
 '''
 
 
@@ -62,20 +69,34 @@ def good():
              **q(5, "PATCH `/items/{id}`")},
         ],
         "host_data": [{"name": "Item", "file": "app.py", "line": 4, "text": "items = {}"}],
+        "types": [
+            {"name": "Item", "origin": "host", "real": {"file": "app.py", "line": 4, "text": "items = {}"},
+             "fields": [{"name": "id", "type": "string"}, {"name": "due", "type": "string", "nullable": True}]},
+            {"name": "DateChange", "origin": "planned", "fields": [{"name": "due", "type": "string"}], **q(17, "`DateChange`: `{ due }`")},
+        ],
+        "state": [{"name": "rows", "type": "Item[]", "part": "list", **q(16, "`rows: Item[]` in the list")}],
+        "stores": [{"id": "items", "name": "Items", "kind": "memory", "holds": ["Item"], "real": {"file": "app.py", "line": 4, "text": "items = {}"}}],
+        "unused": [],
+        "overview": {"problem": {"text": "People miss due dates.", **q(13, "People miss due dates")}},
         "flows": [
-            {"id": "see-the-list", "title": "See the list", "spec_flow": 1, "level": "short", "reads": ["Item"], "writes": [],
+            {"id": "see-the-list", "title": "See the list", "spec_flow": 1, "level": "short", "reads": ["Item"], "writes": ["rows"],
              **q(4, "show every item with its due date"), "steps": [
                  {"part": "list", "layer": "screen", "does": "The page opens and asks for the items.", **q(4, "See the list")},
-                 {"part": "api", "layer": "client", "does": "The API layer sends GET /items.", **q(4, "`GET /items`")},
+                 {"part": "api", "layer": "client", "does": "The API layer sends GET /items.", "out": "request: GET /items", **q(4, "`GET /items`")},
                  {"real": {"file": "app.py", "line": 9, "text": "return list(items.values())"}, "layer": "route",
-                  "does": "The host returns every item.", "attachment": "get-items"}]},
+                  "does": "The host returns every item.", "attachment": "get-items", "out": "Item[]", "store": "items", "uses": ["Item.id"]},
+                 {"part": "list", "layer": "screen", "does": "The list keeps the items and shows each due date.", "in": "Item[]",
+                  "changes": ["rows"], "uses": ["Item.due"], **q(4, "show every item with its due date")}]},
             {"id": "change-a-date", "title": "Change a date", "spec_flow": 2, "level": "short", "reads": [], "writes": ["Item.due"],
              **q(5, "Change a date"), "steps": [
                  {"part": "list", "layer": "screen", "does": "The user types a date and presses Save.", **q(5, "Type a date, Save")},
-                 {"part": "api", "layer": "client", "does": "The API layer sends the PATCH.", "assumed": "the spec names the call, not the function"},
+                 {"part": "api", "layer": "client", "does": "The API layer sends the PATCH.", "out": "DateChange", "uses": ["DateChange.due"],
+                  "assumed": "the spec names the call, not the function"},
                  {"real": {"file": "app.py", "line": 14, "text": 'items[item_id]["due"] = body["due"]'}, "layer": "store",
-                  "does": "The host saves the new due date.", "attachment": "patch-item"},
-                 {"part": "list", "layer": "screen", "does": "The returned row replaces the old one.", **q(5, "on 200 replace the row")}]},
+                  "does": "The host saves the new due date.", "attachment": "patch-item", "in": "DateChange", "out": "Item",
+                  "store": "items", "changes": ["Item.due"]},
+                 {"part": "list", "layer": "screen", "does": "The returned row replaces the old one.", "in": "Item", "changes": ["rows"],
+                  **q(5, "on 200 replace the row")}]},
         ],
         "not_drawn": [{"spec_flow": 3, "why": "the spec says it is not in v1"}],
         "questions": [{"id": "empty", "q": "What shows when there are no items?", "why": "the spec has no empty state"}],
@@ -109,7 +130,7 @@ class ProposalCheckTest(unittest.TestCase):
         problems, summary = proposal_check.check(good(), self.host, self.entries, self.spec_root)
         self.assertEqual(problems, [])
         self.assertEqual(summary, "proposal due-board: 2 parts, 2 attachments, 2 flows (2 cross into the host), "
-                                  "10 quoted, 1 assumed, 1 questions open: OK")
+                                  "2 types (3 fields), 14 quoted, 1 assumed, 1 questions open: OK")
 
     def test_the_fixture_routes_are_real_entry_points(self):
         self.assertEqual(sorted(e["id"] for e in self.entries), ["GET /items", "PATCH /items/{item_id}"])
@@ -185,12 +206,77 @@ class ProposalCheckTest(unittest.TestCase):
     def test_flow_pointing_at_a_spec_flow_that_doesnt_exist(self):
         self.broken(lambda d: d["flows"][0].update(spec_flow=9), "spec_flow 9 is not a numbered item")
 
-    # data
-    def test_write_without_a_store_step(self):
-        self.broken(lambda d: d["flows"][0].update(writes=["Item.colour"]), "writes ['Item.colour'] but no step is a store or database")
+    # data: types, state, stores, what moves at each step, coverage, overview (plan/proposal_data.py)
+    def test_no_data_dictionary(self):
+        self.broken(lambda d: d.update(types=[]), "the data dictionary is empty")
 
-    def test_read_nobody_writes(self):
-        self.broken(lambda d: d["flows"][0].update(reads=["Vendor"]), "reads 'Vendor', which no flow writes")
+    def test_field_type_that_isnt_declared(self):
+        self.broken(lambda d: d["types"][1]["fields"][0].update(type="Datee"), "type 'Datee' uses ['Datee']")
+
+    def test_planned_type_needs_its_spec_words_and_host_type_its_line(self):
+        self.broken(lambda d: d["types"][1].update(quote="not in the spec at all"), "type DateChange: spec.md:17 does not contain")
+        self.broken(lambda d: d["types"][0]["real"].update(line=5), "type Item: app.py:5 does not contain")
+
+    def test_api_type_needs_the_contract(self):
+        self.broken(lambda d: d["types"][0].update(origin="api"), "origin 'api' needs --openapi")
+
+    def test_state_sits_in_a_part_with_a_known_type(self):
+        self.broken(lambda d: d["state"][0].update(part="nowhere"), "state rows: part 'nowhere' is not a part")
+        self.broken(lambda d: d["state"][0].update(type="Thing[]"), "state rows: type 'Thing[]' must use declared types")
+        self.broken(lambda d: d["state"].append({"name": "late", "type": "Item[]", "part": "list", "derived": True, "assumed": "for this test"}),
+                    "state late: derived, so `from` lists")
+
+    def test_store_and_real_store_steps(self):
+        self.broken(lambda d: d["stores"][0].update(holds=["Thing"]), "store items: holds 'Thing'")
+        self.broken(lambda d: d["flows"][1]["steps"][2].pop("store"), "a real store step names the store it touches")
+        self.broken(lambda d: d["flows"][1]["steps"][2].update(store=None, layer="route"), "writes Item.due, held by store ['items'], but no step names that store")
+
+    def test_step_takes_in_something_nothing_put_out(self):
+        self.broken(lambda d: d["flows"][1]["steps"][2].update({"in": "Item"}) or d["flows"][1]["steps"][1].pop("out"),
+                    "crosses into the host next, so `out` says what is sent")
+        self.broken(lambda d: d["flows"][0]["steps"][3].update({"in": "DateChange"}), "takes in DateChange, which no earlier step")
+        self.broken(lambda d: d["flows"][0]["steps"][2].pop("out"), "this run of host steps has no `out`")
+        self.broken(lambda d: d["flows"][0]["steps"][3].pop("in"), "first planned step after the host, so `in` says what it receives")
+        self.broken(lambda d: d["flows"][0]["steps"][2].update(out="Itemz[]"), "out 'Itemz[]' uses ['Itemz']")
+
+    def test_step_names_a_field_that_doesnt_exist(self):
+        self.broken(lambda d: d["flows"][0]["steps"][3].update(uses=["Item.colour"]), "uses 'Item.colour' Item has no field 'colour'")
+
+    def test_every_field_is_used_or_listed_unused(self):
+        self.broken(lambda d: d["flows"][0]["steps"][2].update(uses=[]), "field Item.id: no step uses or changes it")
+        data = good()
+        data["flows"][0]["steps"][2]["uses"] = []
+        data["unused"] = [{"field": "Item.id", "why": "never shown on this board"}]
+        self.assertEqual(self.problems(data), [])
+        self.broken(lambda d: d.update(unused=[{"field": "Item.id", "why": "never shown on this board"}]), "unused Item.id: but a step uses it")
+
+    def test_reads_and_writes_are_real_names_loaded_in_order(self):
+        self.broken(lambda d: d["flows"][0].update(writes=["Item.colour"]), "writes 'Item.colour' Item has no field 'colour'")
+        self.broken(lambda d: d["flows"][0].update(reads=["Vendor"]), "reads 'Vendor' is not a declared type")
+        self.broken(lambda d: (d["flows"][0].update(writes=[]), d["flows"][1].update(reads=["rows"], writes=["Item.due"])),
+                    "flow change-a-date: reads rows, which no earlier flow loads")
+
+    def test_overview_needs_the_problem_in_the_specs_words(self):
+        self.broken(lambda d: d.pop("overview"), "overview: needs `problem`")
+        self.broken(lambda d: d["overview"]["problem"].update(quote="nothing like this"), "overview problem: spec.md:13 does not contain")
+
+    def test_api_types_are_checked_field_by_field(self):
+        contract = {"components": {"schemas": {"Item": {"type": "object", "required": ["id", "due"], "properties": {
+            "id": {"type": "string"}, "due": {"anyOf": [{"type": "string"}, {"type": "null"}]}}}}}}
+        data = good()
+        data["types"][0] = {"name": "Item", "origin": "api", "fields": [{"name": "id", "type": "string"}, {"name": "due", "type": "string", "nullable": True}]}
+        check = lambda d: proposal_check.check(d, self.host, self.entries, self.spec_root, contract)[0]  # noqa: E731
+        self.assertEqual(check(data), [])
+        for change, expect in ((lambda f: f[1].pop("nullable"), "Item.due: the API says it is nullable"),
+                               (lambda f: f[0].update(optional=True), "Item.id: the API says it is not optional"),
+                               (lambda f: f.pop(0), "the API's field 'id' is not listed"),
+                               (lambda f: f.append({"name": "colour", "type": "string"}), "Item.colour: the API's Item has no such field"),
+                               (lambda f: f[0].update(type="number"), "Item.id: the API's type is 'string'"),
+                               (lambda f: f[0].update(values=["a"]), "Item.id: allowed values are None in the API")):
+            broken = copy.deepcopy(data)
+            change(broken["types"][0]["fields"])
+            broken["unused"] = [{"field": "Item.colour", "why": "for this test only"}] if "colour" in expect else []
+            self.assertTrue(any(expect in p for p in check(broken)), f"{expect!r} not in {check(broken)}")
 
     # questions
     def test_ready_needs_every_answer(self):
