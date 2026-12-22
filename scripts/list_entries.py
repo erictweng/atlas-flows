@@ -115,6 +115,31 @@ def cli_commands(path: pathlib.Path, root: pathlib.Path) -> list[dict]:
     return found
 
 
+def run_scripts(folder: pathlib.Path, root: pathlib.Path) -> list[dict]:
+    """Files a person runs directly: Python with an `if __name__ == "__main__"` guard, and Node .mjs files that are
+    not imported by another file in the folder. The entry is the command; its line is `def main` (or the guard)."""
+    found, files = [], sorted(p for p in folder.rglob("*") if p.is_file() and "node_modules" not in p.parts and "test" not in p.name)
+    imported = {m for p in files if p.suffix in (".mjs", ".js") for m in re.findall(r"""from\s+["']\./([\w.-]+)["']""", p.read_text(errors="replace"))}
+    for path in files:
+        rel = str(path.relative_to(root))
+        if path.suffix == ".py":
+            tree = parse(path)
+            guard = next((n for n in tree.body if isinstance(n, ast.If) and isinstance(n.test, ast.Compare) and isinstance(n.test.left, ast.Name)
+                          and n.test.left.id == "__name__"), None)
+            if guard is None:
+                continue
+            main_def = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "main"), None)
+            doc = (ast.get_docstring(tree) or "").strip().split("\n")[0]
+            found.append({"id": f"python {rel}", "kind": "command", "handler": "main" if main_def else "", "file": rel,
+                          "line": (main_def or guard).lineno, "doc": doc})
+        elif path.suffix == ".mjs" and path.name not in imported:
+            lines = path.read_text(errors="replace").split("\n")
+            first = next((i for i, text in enumerate(lines, 1) if text.strip() and not text.lstrip().startswith(("//", "#!", "/*", "*"))), 1)
+            doc = next((text.lstrip("/ ").strip() for text in lines if text.startswith("//")), "")
+            found.append({"id": f"node {rel}", "kind": "command", "handler": "", "file": rel, "line": first, "doc": doc})
+    return found
+
+
 NEXT_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 NEXT_EXPORT = re.compile(r"^export\s+(?:async\s+)?function\s+(" + "|".join(NEXT_METHODS) + r")\b|^export\s+const\s+(" + "|".join(NEXT_METHODS) + r")\s*=")
 
@@ -272,6 +297,7 @@ def main() -> None:
     ap.add_argument("--web", action="append", default=[], help="front-end source folder (repeatable)")
     ap.add_argument("--next", action="append", default=[], help="Next.js App Router app/ folder (repeatable)")
     ap.add_argument("--http-server", action="append", default=[], help="Python http.server handler file (repeatable)")
+    ap.add_argument("--scripts", action="append", default=[], help="folder of files run directly: python x.py, node x.mjs (repeatable)")
     ap.add_argument("--npm-scripts", action="store_true", help="package.json scripts that run a repo file")
     ap.add_argument("--npm-skip", default=r"^(test|lint|typecheck)", help="regex of script names to leave out")
     ap.add_argument("--openapi", help="openapi.json to cross-check the routes against")
@@ -292,6 +318,8 @@ def main() -> None:
         entries += next_entries(root / folder, root)
     for file in args.http_server:
         entries += http_server_routes(root / file, root)
+    for folder in args.scripts:
+        entries += run_scripts(root / folder, root)
     if args.npm_scripts:
         entries += npm_scripts(root, args.npm_skip)
     seen, unique = set(), []

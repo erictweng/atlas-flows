@@ -92,3 +92,29 @@ class ListEntriesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunScriptsTest(unittest.TestCase):
+    """--scripts lists the files a person runs directly."""
+
+    def test_python_guards_and_node_files(self):
+        repo = pathlib.Path(tempfile.mkdtemp()) / "repo"
+        files = {
+            "tools/build.py": '"""Build the thing.\n\nMore."""\nimport sys\n\n\ndef helper():\n    pass\n\n\ndef main():\n    helper()\n\n\nif __name__ == "__main__":\n    main()\n',
+            "tools/lib.py": "def shared():\n    return 1\n",
+            "tools/quick.py": 'if __name__ == "__main__":\n    print(1)\n',
+            "checks/check.mjs": '// Check a built page.\n//   node check.mjs <file>\nimport { helper } from "./util.mjs";\nhelper();\n',
+            "checks/util.mjs": "export const helper = () => 1;\n",
+        }
+        for name, text in files.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+        out = repo.parent / "flows"
+        run = subprocess.run([sys.executable, str(SCRIPTS / "list_entries.py"), "--repo", str(repo), "--out", str(out), "--scripts", "tools", "--scripts", "checks"],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        entries = {e["id"]: e for e in json.loads((out / "entries.json").read_text())}
+        self.assertEqual(sorted(entries), ["node checks/check.mjs", "python tools/build.py", "python tools/quick.py"])  # lib.py and the imported util.mjs are not run
+        self.assertEqual((entries["python tools/build.py"]["line"], entries["python tools/build.py"]["doc"], entries["python tools/build.py"]["handler"]), (11, "Build the thing.", "main"))
+        self.assertEqual(entries["python tools/quick.py"]["line"], 1)  # no main(): the guard itself
+        self.assertEqual((entries["node checks/check.mjs"]["line"], entries["node checks/check.mjs"]["doc"]), (3, "Check a built page."))
