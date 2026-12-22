@@ -214,3 +214,11 @@
 .n.prop[data-built="missing"]:not(.open)::before{content:"missing"}
 #code .planned-note.built-built{border:1px solid #2e9e5b}
 #code .planned-note.built-differs{border:1px solid #c98514}
+#code.nocode #codeM{max-height:none;flex:1;border-bottom:0}
+#code.ov{width:min(480px,calc(100vw - 32px))}
+#code.ov.low{left:16px;width:auto;top:auto;height:min(44vh,480px)}
+#code.ov.low #overview{columns:3 300px;column-gap:32px}
+#code.ov.low #overview h4:first-of-type{margin-top:0}
+#overview h4{break-after:avoid}
+#overview li,#overview details,#overview p{break-inside:avoid}
+#overview>.w:first-child,#overview .lead{column-span:all}

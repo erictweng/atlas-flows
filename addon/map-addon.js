@@ -34,6 +34,16 @@ function markFound() {
 }
 
 // Open every box on the way down to these ids, then move the camera so they are in view.
+// The part of the screen the panel leaves free: it sits on the right, or along the bottom for a plan's overview.
+function freeView() {
+  const on = codeBox.classList.contains("on"), low = on && codeBox.classList.contains("low");
+  return { vw: innerWidth - (on && !low ? codeBox.offsetWidth + 24 : 0), vh: innerHeight - 130 - (low ? codeBox.offsetHeight + 46 : 0), top: low ? 90 : 60 };
+}
+function boundsOf(ids) {
+  const boxes = ids.map((id) => pos.get(id)).filter(Boolean); if (!boxes.length) return null;
+  const x0 = Math.min(...boxes.map((r) => r.x)), y0 = Math.min(...boxes.map((r) => r.y));
+  return { x: x0, y: y0, w: Math.max(...boxes.map((r) => r.x + r.w)) - x0, h: Math.max(...boxes.map((r) => r.y + r.h)) - y0 };
+}
 async function reveal(ids, select) {
   ids = ids.filter((id) => N.has(id)); if (!ids.length) return;
   await settle();
@@ -41,12 +51,10 @@ async function reveal(ids, select) {
   sel = select && N.has(select) ? select : null;
   document.getElementById("hint").style.opacity = 0;
   await refresh(); markFound();
-  const boxes = ids.map((id) => pos.get(id)).filter(Boolean); if (!boxes.length) return;
-  const x0 = Math.min(...boxes.map((r) => r.x)), y0 = Math.min(...boxes.map((r) => r.y));
-  const x1 = Math.max(...boxes.map((r) => r.x + r.w)), y1 = Math.max(...boxes.map((r) => r.y + r.h));
-  const room = codeBox.classList.contains("on") ? codeBox.offsetWidth + 24 : 0, vw = innerWidth - room, vh = innerHeight - 130;
-  const k = Math.max(0.2, Math.min(1.05, (vw - 160) / (x1 - x0), (vh - 160) / (y1 - y0)));
-  cam = { k, x: vw / 2 - ((x0 + x1) / 2) * k, y: 60 + vh / 2 - ((y0 + y1) / 2) * k };
+  const b = boundsOf(ids); if (!b) return;
+  const { vw, vh, top } = freeView(), pad = codeBox.classList.contains("low") && codeBox.classList.contains("on") ? 70 : 160;
+  const k = Math.max(0.2, Math.min(1.05, (vw - pad) / b.w, (vh - pad) / b.h));
+  cam = { k, x: vw / 2 - (b.x + b.w / 2) * k, y: top + vh / 2 - (b.y + b.h / 2) * k };
   applyCam(true);
 }
 
@@ -167,6 +175,7 @@ function neighbours(id) {
 }
 // The code pane: a whole file, or the few lines saved with a flow when the file isn't on the map.
 function showCode(lines, first, at, query) {
+  codeBox.classList.toggle("nocode", !lines);
   if (!lines) { codeB.innerHTML = ""; codeB.style.display = "none"; return; }
   codeB.innerHTML = lines.map((text, i) => `<div${first + i === at ? ' class="at"' : ""}><u>${first + i}</u>${query && text.toLowerCase().includes(query) ? marked(text, query) : esc(text)}</div>`).join("");
   codeB.style.display = "";
@@ -181,7 +190,7 @@ function codeAt(spot, query) {
 const flowsThrough = (id) => TRACES.filter((t) => flowBoxes(t).some((box) => chains.get(box).includes(id)));
 function showInfo(id, line, query) {
   const n = N.get(id), near = neighbours(id), through = flowsThrough(id);
-  codeBox.dataset.id = id; codeBox.classList.remove("flow"); codeN.innerHTML = "";
+  codeBox.classList.remove("ov", "low"); codeBox.dataset.id = id; codeBox.classList.remove("flow"); codeN.innerHTML = "";
   codeT.textContent = n.kind === "file" ? n.path : n.name;
   const chips = (ids) => ids.slice(0, 14).map((x) => `<button type="button" data-go="${esc(x)}" title="${esc(N.get(x).path || pathOf(x))}">${esc(N.get(x).name)}</button>`).join("") + (ids.length > 14 ? `<span>+${ids.length - 14} more</span>` : "");
   const refs = [].concat(n.ref || []).map((ref) => { const [path, no] = ref.split(":"); return N.has(fileId(path)) ? `<button type="button" class="ref" data-go="${esc(fileId(path))}" data-line="${+no}">Open ${esc(shortPath(path))}, line ${+no}</button>` : ""; }).join("");
@@ -208,7 +217,7 @@ async function playFlow(trace, at = 0) {
 }
 function showFlow() {
   const t = flow, step = t.steps[flowAt];
-  codeBox.dataset.id = ""; codeBox.classList.add("flow", "on");
+  codeBox.classList.remove("ov", "low"); codeBox.dataset.id = ""; codeBox.classList.add("flow", "on");
   codeT.textContent = t.title;
   let html = t.planned
     ? `<p class="w">Planned flow · proposal ${esc(t.proposal)} · not built${t.entries.some((e) => !e.startsWith("planned:")) ? ` · uses <span class="mono">${esc(t.entries.join("  +  "))}</span>` : ""}</p><p>${esc(t.sentence)}</p>`
@@ -232,9 +241,18 @@ function showFlow() {
   const current = codeM.querySelector("li.cur"); if (current) codeM.scrollTop = Math.max(0, current.offsetTop - codeM.offsetTop - 60);
 }
 // Bring the current step's box to the middle of the free part of the screen, close enough to read.
+// The whole flow stays in view when it is still readable at that size; else this step with the one before it,
+// which may shrink further so the reader sees where the data came from.
+const READABLE = 0.7, PAIR = 0.4;
 function focusBox(id) {
   const r = id && pos.get(id); if (!r) return;
-  const vw = innerWidth - codeBox.offsetWidth - 24, vh = innerHeight - 130, k = Math.min(1.05, Math.max(cam.k, 0.8, Math.min(1.05, (vw - 200) / r.w > 1.05 ? 0.8 : 0)));
+  const { vw, vh } = freeView(), last = flow && flowAt ? stepBox(flow.steps[flowAt - 1]) : null;
+  for (const [ids, least] of [[[...found], READABLE], [last && last !== id ? [last, id] : null, PAIR]]) {
+    const b = ids && ids.includes(id) && boundsOf(ids); if (!b) continue;
+    const fit = Math.min(1.05, (vw - 120) / b.w, (vh - 120) / b.h); if (fit < least) continue;
+    cam = { k: fit, x: vw / 2 - (b.x + b.w / 2) * fit, y: 60 + vh / 2 - (b.y + b.h / 2) * fit }; applyCam(true); return;
+  }
+  const k = Math.min(1.05, Math.max(cam.k, 0.8, Math.min(1.05, (vw - 200) / r.w > 1.05 ? 0.8 : 0)));
   const fits = r.w * k < vw - 80 && r.h * k < vh - 80, zoom = fits ? k : Math.max(0.2, Math.min((vw - 80) / r.w, (vh - 80) / r.h));
   cam = { k: zoom, x: vw / 2 - (r.x + r.w / 2) * zoom, y: 60 + vh / 2 - (r.y + r.h / 2) * zoom }; applyCam(true);
 }

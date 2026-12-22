@@ -272,6 +272,32 @@ if (await page.evaluate(() => typeof PROPOSALS !== "undefined" && Array.isArray(
     check(`storage is on the map: each store is a box showing its types, numbered by the steps that touch it (${Dt.storeN} stores)`, Dt.stores.length === 0, Dt.stores.slice(0, 3).join("; "));
     if (Dt.hasBuilt) check("plan vs built: each planned part is marked built, different or missing, and the banner counts them", Dt.built.length === 0, Dt.built.slice(0, 3).join("; "));
     await shot("9-plan-data");
+    // The panel never hides what is being shown: the whole map beside the overview, and each step's box while a flow plays.
+    const View = await page.evaluate(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms)), api = window.__plans, out = { first: [], steps: [], n: 0 };
+      const R = (el) => el.getBoundingClientRect(), panel = () => R(document.getElementById("code"));
+      const hidden = (r, q) => r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight ? "off the screen" : r.left < q.right && r.right > q.left && r.top < q.bottom && r.bottom > q.top ? "under the panel" : "";
+      api.overview(); await wait(1600);
+      for (const n of DATA.nodes.filter((n) => n.parent === DATA.root)) { const el = document.querySelector(`.n[data-id="${CSS.escape(n.id)}"]`), why = el ? hidden(R(el), panel()) || (hidden(R(el), R(document.getElementById("plans"))) && "under the proposal banner") : "not drawn"; if (why) out.first.push(`${n.name}: ${why}`); }
+      const text = R(document.getElementById("codeM")), q = panel();
+      if (q.bottom - text.bottom > 24) out.first.push(`the overview's text stops ${Math.round(q.bottom - text.bottom)}px above the bottom of its panel`);
+      for (const id of PROPOSALS.flatMap((p) => p.flows.map((f) => f.id))) {
+        await api.play(id, 0); const t = api.flow();
+        for (let i = 0; i < t.steps.length; i++) {
+          const id = api.box(t.steps[i]); if (!id) continue;
+          api.go(i); await wait(650); out.n++;
+          const last = i ? api.box(t.steps[i - 1]) : null;
+          for (const [box, what] of [[id, "its box"], [last, "the box it came from"]]) {
+            const el = box && document.querySelector(`.n[data-id="${CSS.escape(api.rep(box))}"]`); if (!box) continue;
+            const why = el ? hidden(R(el), panel()) : "not drawn"; if (why) out.steps.push(`${t.title} step ${i + 1}: ${what} is ${why}`);
+          }
+        }
+      }
+      document.getElementById("codeX").click();
+      return out;
+    });
+    check("first view: the whole map sits clear of the overview, and the overview fills its panel", View.first.length === 0, View.first.slice(0, 3).join("; "));
+    check(`while a planned flow plays, the current step's box and the one it came from are never under the panel (${View.n} steps)`, View.steps.length === 0 && View.n > 0, View.steps.slice(0, 3).join("; "));
   }
 }
 

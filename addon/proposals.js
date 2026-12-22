@@ -49,6 +49,14 @@ function stepData(step, current) {
   return html + (state ? `<div class="sts">${state}</div>` : "") + [...shown.values()].join("");
 }
 // The first screen: what is being built, for whom, the flows to play, the order, what goes first, the data.
+const topBoxes = () => D.nodes.filter((n) => n.parent === D.root).map((n) => n.id);
+// The overview sits along the bottom when that leaves the map clearly larger than a panel on the right would.
+function dockOverview() {
+  const b = boundsOf(topBoxes()); codeBox.classList.add("ov"); if (!b) return;
+  const size = (low) => { codeBox.classList.toggle("low", low); const { vw, vh } = freeView(), pad = low ? 70 : 160; return Math.min(1.05, (vw - pad) / b.w, (vh - pad) / b.h); };
+  const side = size(false), low = size(true);
+  codeBox.classList.toggle("low", low > side * 1.15);
+}
 function showOverview() {
   if (!PLANS.length) return;
   flow = null; found = new Set(); codeBox.dataset.id = ""; codeBox.classList.remove("flow"); codeN.innerHTML = ""; showCode(null);
@@ -67,7 +75,8 @@ function showOverview() {
       + (p.unused?.length ? `<p class="w">Not used by this plan: ${p.unused.map((u) => `<span class="mono" title="${esc(u.why)}">${esc(u.field)}</span>`).join(", ")}</p>` : "")
       + (p.contract_only ? `<p class="w">The API is known from its contract only. Where it stores data is not known.</p>` : "") + `</div>`;
   }).join("");
-  codeBox.classList.add("on"); markFound();
+  codeBox.classList.add("on"); dockOverview(); markFound();
+  if (pos.size) reveal(topBoxes(), null);
 }
 // While a flow plays: a chip between the last step's box and this one, saying what moves across.
 function dataChip() {
@@ -150,7 +159,7 @@ if (PLANS.length) {
     renderEdges(); markFound();
   };
   document.getElementById("plansQ").onclick = () => {
-    flow = null; codeBox.dataset.id = ""; codeBox.classList.remove("flow"); codeN.innerHTML = ""; showCode(null);
+    flow = null; codeBox.dataset.id = ""; codeBox.classList.remove("flow", "ov", "low"); codeN.innerHTML = ""; showCode(null);
     codeT.textContent = "Open questions";
     codeM.innerHTML = PLANS.map((p) => `<p class="w">Proposal ${esc(p.name)}</p><ol class="qs">${p.questions.filter((q) => !q.answer)
       .map((q) => `<li><b>${esc(q.q)}</b><small>${esc(q.why || "")}</small></li>`).join("")}</ol>`).join("");
@@ -175,5 +184,5 @@ function markPlanned() {
 // For checks/check-map.mjs (the add-ons live inside the viewer's script scope, not on window).
 window.__plans = { D, viewCode: (id) => viewCode(id), proposalOf, rep: (id) => rep(id), play: (id, at) => playFlow(TRACES.find((t) => t.id === id), at || 0),
   go: (i) => goStep(i), flow: () => flow, box: (step) => stepBox(step), overview: showOverview };
-// First view: the overview, with the whole map moved into the space beside it.
-if (PLANS.length) { showOverview(); setTimeout(() => { if (!flow && document.getElementById("overview")) reveal(D.nodes.filter((n) => n.parent === D.root).map((n) => n.id), null); }, 900); }
+// First view: the overview, with the whole map moved into the space it leaves free.
+if (PLANS.length) { showOverview(); setTimeout(() => { if (!flow && document.getElementById("overview")) { dockOverview(); reveal(topBoxes(), null); } }, 900); }
