@@ -41,8 +41,11 @@ class BuildTest(unittest.TestCase):
     def test_arrows_between_parts_and_into_the_host(self):
         links = proposal_build.add_to_model(HOST, self.proposal)["links"]
         pairs = {(l["from"], l["to"]): l["label"] for l in links}
-        self.assertEqual(pairs[("p:due-board:list", "p:due-board:api")], "planned")
-        self.assertEqual(pairs[("p:due-board:api", "app.py")], "GET /items")
+        self.assertEqual(pairs[("p:due-board:list", "p:due-board:api")], "")
+        self.assertEqual(pairs[("p:due-board:api", "app.py")], "2 routes")  # GET + PATCH share one arrow
+        self.proposal["attachments"].pop()
+        one = {(l["from"], l["to"]): l["label"] for l in proposal_build.add_to_model(HOST, self.proposal)["links"]}
+        self.assertEqual(one[("p:due-board:api", "app.py")], "GET /items")
         self.assertEqual(len(links), len(pairs), "each arrow once")
 
     def test_planned_flows_carry_no_code(self):

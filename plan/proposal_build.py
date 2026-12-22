@@ -65,9 +65,13 @@ def add_to_model(model: dict, proposal: dict) -> dict:
         steps = flow.get("steps", [])
         for before, after in zip(steps, steps[1:]):
             if "part" in before and "part" in after:
-                link(box_id(name, before["part"]), box_id(name, after["part"]), "planned")
+                link(box_id(name, before["part"]), box_id(name, after["part"]), "")  # the boxes say PLANNED; a label on every arrow is noise
+    # One arrow per (part, real file). Several routes on one arrow: say how many; the part's details list them.
+    routes: dict[tuple[str, str], list[str]] = {}
     for att in proposal.get("attachments", []):
-        link(box_id(name, att["from"]), att["to"]["file"], att.get("host_route") or att.get("route") or att.get("label", ""))
+        routes.setdefault((box_id(name, att["from"]), att["to"]["file"]), []).append(att.get("host_route") or att.get("route") or att.get("label", ""))
+    for (a, b), names in routes.items():
+        link(a, b, names[0] if len(names) == 1 else f"{len(names)} routes")
     if model.get("open") is not None and system_id(name) not in model["open"]:
         model["open"].append(system_id(name))
     return model
