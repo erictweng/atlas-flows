@@ -5,10 +5,17 @@ Finds, without running the code:
   - Flask routes                 (@app.route("/x", methods=[...]))
   - Express / Hono style routes  (app.get("/x", ...), router.post('/x', ...)) in .js/.ts files
   - Typer / Click CLI commands   (@app.command(), @cli.command("name"))
-and, for each route, the front-end lines that call it (any string literal that matches the path).
+  - Next.js App Router            (--next <app dir>: route.ts handlers GET/POST/..., and page.tsx pages)
+  - Python http.server handlers   (--http-server <file>: do_GET/do_POST and the self.path values they accept)
+  - npm scripts                   (--npm-scripts: package.json scripts that run a file in the repo;
+                                   test/lint/typecheck scripts are left out)
+and, for each route, the front-end lines that call it (any string literal that matches the path). A
+fetch() whose options name a method (method: "POST", on that line or the next few) counts only for that
+method; a fetch() with no method counts as GET.
 
 Usage:
   python list_entries.py --repo <repo> --out <flows dir> [--api <dir> ...] [--cli <file> ...]
+                         [--next <app dir>] [--http-server <file> ...] [--npm-scripts]
                          [--web <dir> ...] [--openapi <openapi.json>]
 
 Writes <flows dir>/entries.json. With --openapi, every route in the schema must be found (and nothing
@@ -106,31 +113,152 @@ def cli_commands(path: pathlib.Path, root: pathlib.Path) -> list[dict]:
     return found
 
 
+NEXT_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+NEXT_EXPORT = re.compile(r"^export\s+(?:async\s+)?function\s+(" + "|".join(NEXT_METHODS) + r")\b|^export\s+const\s+(" + "|".join(NEXT_METHODS) + r")\s*=")
+
+
+def next_path(parts: tuple[str, ...]) -> str:
+    """App Router folders to a URL: (groups) and @slots vanish, [id] / [...id] / [[...id]] become {id}."""
+    out = []
+    for part in parts:
+        if part.startswith("(") and part.endswith(")") or part.startswith("@"):
+            continue
+        out.append(re.sub(r"^\[{1,2}(?:\.\.\.)?([^\]]+)\]{1,2}$", r"{\1}", part))
+    return "/" + "/".join(out)
+
+
+def js_doc(lines: list[str], index: int) -> str:
+    """First line of the /** ... */ or // comment right above lines[index]."""
+    i = index - 1
+    if i >= 0 and lines[i].strip().endswith("*/"):
+        while i > 0 and "/*" not in lines[i]:
+            i -= 1
+        block = [re.sub(r"\s*\*/\s*$", "", re.sub(r"^\s*(/\*\*?|\*/?)\s?", "", ln)).strip() for ln in lines[i:index]]
+        return next((b for b in block if b and b != "/"), "")
+    if i >= 0 and lines[i].strip().startswith("//"):
+        return lines[i].strip().lstrip("/").strip()
+    return ""
+
+
+def next_entries(app: pathlib.Path, root: pathlib.Path) -> list[dict]:
+    found = []
+    for path in sorted(app.rglob("*")):
+        if "node_modules" in path.parts or path.suffix not in (".ts", ".tsx", ".js", ".jsx"):
+            continue
+        url = next_path(path.relative_to(app).parent.parts)
+        lines = path.read_text(errors="ignore").split("\n")
+        if path.stem == "route":
+            for number, line in enumerate(lines, 1):
+                match = NEXT_EXPORT.match(line)
+                if match:
+                    found.append({"id": f"{match.group(1) or match.group(2)} {url}", "kind": "route", "handler": match.group(1) or match.group(2),
+                                  "file": str(path.relative_to(root)), "line": number, "doc": js_doc(lines, number - 1)})
+            for match in re.finditer(r"^export\s*\{([^}]*)\}", "\n".join(lines), re.M):
+                for name in [n.strip().split(" as ")[-1].strip() for n in match.group(1).split(",")]:
+                    if name in NEXT_METHODS:
+                        number = "\n".join(lines)[: match.start()].count("\n") + 1
+                        found.append({"id": f"{name} {url}", "kind": "route", "handler": name, "file": str(path.relative_to(root)),
+                                      "line": number, "doc": ""})
+        elif path.stem == "page":
+            number = next((n for n, ln in enumerate(lines, 1) if ln.startswith("export default")), 1)
+            found.append({"id": f"PAGE {url}", "kind": "page", "handler": "", "file": str(path.relative_to(root)),
+                          "line": number, "doc": js_doc(lines, number - 1)})
+    return found
+
+
+def http_server_routes(path: pathlib.Path, root: pathlib.Path) -> list[dict]:
+    """BaseHTTPRequestHandler style: each do_<METHOD> and the literal self.path values it compares against."""
+    tree = parse(path)
+    is_path = lambda n: isinstance(n, ast.Attribute) and n.attr == "path" and isinstance(n.value, ast.Name) and n.value.id == "self"  # noqa: E731
+    found = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("do_")):
+            continue
+        method, paths = node.name[3:].upper(), []
+        for sub in ast.walk(node):
+            values = []
+            if isinstance(sub, ast.Compare) and is_path(sub.left):
+                values = sub.comparators
+            elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute) and sub.func.attr == "startswith" and is_path(sub.func.value):
+                values = sub.args
+            for value in values:
+                items = value.elts if isinstance(value, (ast.Set, ast.Tuple, ast.List)) else [value]
+                paths += [i.value for i in items if isinstance(i, ast.Constant) and isinstance(i.value, str) and i.value not in paths]
+        for route in paths:
+            found.append({"id": f"{method} {route}", "kind": "route", "handler": node.name, "file": str(path.relative_to(root)),
+                          "line": node.lineno, "doc": doc_line(node)})
+    return found
+
+
+SCRIPT_FILE = re.compile(r"(?<![\w./-])((?:\./)?[\w./-]+\.(?:py|mjs|cjs|js|ts))\b")
+
+
+def npm_scripts(root: pathlib.Path, skip: str) -> list[dict]:
+    """package.json scripts that run a file of this repo (not `next build` or `playwright test`)."""
+    package = json.loads((root / "package.json").read_text())
+    found = []
+    for name, command in package.get("scripts", {}).items():
+        if re.match(skip, name):
+            continue
+        files = [f.removeprefix("./") for f in SCRIPT_FILE.findall(command) if (root / f.removeprefix("./")).is_file()]
+        if not files:
+            continue
+        file = files[0]
+        lines = (root / file).read_text(errors="ignore").split("\n")
+        number = next((n for n, ln in enumerate(lines, 1) if re.match(r"(def main\b|if __name__|async function main\b|function main\b)", ln)), 1)
+        found.append({"id": f"npm run {name}", "kind": "command", "handler": "", "file": file, "line": number, "doc": command})
+    return found
+
+
+def fetch_method(lines: list[tuple[str, str]], index: int) -> str | None:
+    """The HTTP method of a fetch() on this line: from `method: "X"` on it or the next 4 lines, else GET.
+    None when the line has no fetch( (a path in a config object, a link): it may be any method."""
+    text = lines[index][1]
+    if "fetch(" not in text:
+        return None
+    window = [text] + [t for _, t in lines[index + 1 : index + 5]]
+    for number, line in enumerate(window):
+        if number and "fetch(" in line:
+            break
+        match = re.search(r"\bmethod\s*:\s*[\"'`](\w+)[\"'`]", line)
+        if match:
+            return match.group(1).upper()
+        if number and re.search(r"\}\s*\)", line):
+            break
+    return "GET"
+
+
 def callers(entries: list[dict], web_dirs: list[pathlib.Path], root: pathlib.Path) -> None:
     """For each route, the front-end lines whose string literal is that path (params match anything)."""
-    lines = []
+    lines: list[tuple[str, str]] = []
     for folder in web_dirs:
         for path in sorted(folder.rglob("*")):
             if path.suffix in (".ts", ".tsx", ".js", ".jsx", ".vue", ".svelte") and ".test." not in path.name and "node_modules" not in path.parts:
                 for number, text in enumerate(path.read_text(errors="ignore").split("\n"), 1):
                     lines.append((f"{path.relative_to(root)}:{number}", text))
-    fixed = {e["id"].split(" ", 1)[1] for e in entries if e["kind"] == "route" and "{" not in e["id"]}
+    fixed = {e["id"].split(" ", 1)[1] for e in entries if e["kind"] in ("route", "page") and "{" not in e["id"]}
+    methods = [fetch_method(lines, i) for i in range(len(lines))]
     for entry in entries:
-        if entry["kind"] != "route":
+        if entry["kind"] not in ("route", "page"):
             entry["web_calls"] = []
             continue
         method, route = entry["id"].split(" ", 1)
         pattern = re.escape(route)
         pattern = re.sub(r"\\\{[^}]*\\\}", r"(?:\\{[^}]*\\}|\\$\\{[^}]*\\}|[^\"'`/?]+)", pattern)
-        literal = re.compile(r"[\"'`]" + pattern + r"(?:[?\"'`]|\$\{)")
+        # "/x", or `${base}/x` (a base URL from config in front of the path)
+        literal = re.compile(r"(?:[\"'`]|`[^`]*?\$\{[^}]*\})" + pattern + r"(?:[?\"'`]|\$\{)")
         typed = re.compile(r"\b" + method + r"\(\s*[\"'`]" + pattern + r"[\"'`]")  # openapi-fetch style api.POST("/x")
         # A route with {params} must not claim a call to a fixed route it happens to match (/cards/junk vs /cards/{key}).
         other = [f for f in fixed if f != route]
         def mine(text: str) -> bool:
             return not any(re.search(r"[\"'`]" + re.escape(f) + r"[?\"'`]", text) for f in other)
+        if route == "/":  # every quoted "/" would match: only links and router calls count for the home page
+            literal = re.compile(r"(?:href=|push\(|replace\(|redirect\()\s*\{?\s*[\"'`]/[\"'`]")
         hits = [where for where, text in lines if typed.search(text) and mine(text)]
         typed_other = re.compile(r"\b(?:GET|POST|PUT|PATCH|DELETE)\(\s*[\"'`]" + pattern + r"[\"'`]")  # same path, other method
-        entry["web_calls"] = hits or [where for where, text in lines if literal.search(text) and mine(text) and not typed_other.search(text)]
+        same_method = lambda i: entry["kind"] == "page" or methods[i] in (None, method)  # noqa: E731
+        entry["web_calls"] = hits or [where for i, (where, text) in enumerate(lines)
+                                      if literal.search(text) and mine(text) and not typed_other.search(text) and same_method(i)]
 
 
 def main() -> None:
@@ -140,6 +268,10 @@ def main() -> None:
     ap.add_argument("--api", action="append", default=[], help="folder with route files (repeatable)")
     ap.add_argument("--cli", action="append", default=[], help="CLI entry file (repeatable)")
     ap.add_argument("--web", action="append", default=[], help="front-end source folder (repeatable)")
+    ap.add_argument("--next", action="append", default=[], help="Next.js App Router app/ folder (repeatable)")
+    ap.add_argument("--http-server", action="append", default=[], help="Python http.server handler file (repeatable)")
+    ap.add_argument("--npm-scripts", action="store_true", help="package.json scripts that run a repo file")
+    ap.add_argument("--npm-skip", default=r"^(test|lint|typecheck)", help="regex of script names to leave out")
     ap.add_argument("--openapi", help="openapi.json to cross-check the routes against")
     args = ap.parse_args()
     root = args.repo.resolve()
@@ -154,6 +286,12 @@ def main() -> None:
                 entries += js_routes(path, root)
     for file in args.cli:
         entries += cli_commands(root / file, root)
+    for folder in args.next:
+        entries += next_entries(root / folder, root)
+    for file in args.http_server:
+        entries += http_server_routes(root / file, root)
+    if args.npm_scripts:
+        entries += npm_scripts(root, args.npm_skip)
     seen, unique = set(), []
     for entry in entries:
         if entry["id"] not in seen:
@@ -169,8 +307,13 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "entries.json").write_text(json.dumps(unique, indent=1))
     routes = [e for e in unique if e["kind"] == "route"]
-    print(f"{len(unique)} entry points: {len(routes)} routes, {len(unique) - len(routes)} commands; "
+    pages = [e for e in unique if e["kind"] == "page"]
+    print(f"{len(unique)} entry points: {len(routes)} routes, " + (f"{len(pages)} pages, " if pages else "")
+          + f"{len(unique) - len(routes) - len(pages)} commands; "
           f"{sum(not e['web_calls'] for e in routes)} routes with no front-end caller -> {args.out / 'entries.json'}")
+    for entry in routes + pages:
+        if not entry["web_calls"]:
+            print(f"  no front-end caller: {entry['id']}  ({entry['file']}:{entry['line']})")
 
 
 if __name__ == "__main__":

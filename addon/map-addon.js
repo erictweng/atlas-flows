@@ -27,6 +27,7 @@ function markFound() {
     el.classList.toggle("found", found.has(id)); el.classList.toggle("now", id === now); el.classList.toggle("end", ends.has(id) && !numbers.has(id));
     if (numbers.has(id)) { const list = numbers.get(id); el.dataset.flow = list.length > 4 ? `${list[0]} … ${list[list.length - 1]}  (${list.length} steps)` : list.join(" · "); } else if (ends.has(id)) el.dataset.flow = "ends here"; else delete el.dataset.flow;
   }
+  if (window.tlPaint) window.tlPaint(false); // the time-lapse keeps its boxes hidden or ghosted after any repaint
 }
 
 // Open every box on the way down to these ids, then move the camera so they are in view.

@@ -20,7 +20,7 @@ How it works, in one line: list every entry point mechanically, trace each one b
 (one worker per group, method = code-trace-reading), check every quoted line against the source,
 then bake it all into the map.
 
-Repo: https://github.com/erictweng/atlas-flows (private; local clone `~/projects/atlas-flows`). The repo's
+Repo: https://github.com/erictweng/atlas-flows (public; local clone `~/projects/atlas-flows`). The repo's
 SKILL.md is the source of truth: edit it there, commit, then copy it here. Scripts below are relative to
 the clone. Run the Python scripts with a Python at least as new as the target code (for a uv project:
 `cd <its python dir> && env -u PYTHONPATH uv run python ...`).
@@ -59,14 +59,19 @@ python scripts/atlas_areas.py merge --atlas <atlas clone> --skeleton <repo>/.atl
 Each worker's gate is `atlas_areas.py check ... <a>` (files stay in their area, nothing unplaced, no
 empty groups, Atlas's word limits, a note for every file without an opening comment). `merge` builds
 all areas together, checks again and writes `model.json`. Small repos: one agent is quicker.
+The skeleton build (`<areas>/.build/skeleton/atlas.html`) already has every table and outside service,
+so pass it to `make_groups.py --atlas-html` and start the tracers at the same time as the area workers.
 
 ### 2. List every entry point
 ```bash
 python scripts/list_entries.py --repo <repo> --out <flows> \
-  --api <route folder> --cli <cli file> --web <front-end src> [--openapi <openapi.json>]
+  --api <route folder> --cli <cli file> --web <front-end src> [--openapi <openapi.json>] \
+  [--next app] [--http-server <handler.py>] [--npm-scripts]
 ```
-FastAPI/Flask routes and Typer/Click commands by AST, Express-style JS routes by pattern, and for each
-route the front-end lines that call it. **Pass `--openapi` when there is one**: the script stops if a
+FastAPI/Flask routes and Typer/Click commands by AST, Express-style JS routes by pattern, Next.js App
+Router `route.ts` handlers and `page.tsx` pages (`--next`), Python `http.server` handlers
+(`--http-server`), and package.json scripts that run a repo file (`--npm-scripts`). For each route,
+the front-end lines that call it; a `fetch()` with `method: "X"` counts only for X. **Pass `--openapi` when there is one**: the script stops if a
 route in the schema was missed, which is the "nothing left out" check. Read the summary: routes with no
 caller are findings in themselves. Other frameworks: add a lister; don't hand-type entries.
 
@@ -110,7 +115,9 @@ Fan-out, whichever the setting allows:
   Notify-subscribe the thread.
 
 On botco (~70 entry points): tracers took 2–6 min each, reviewers 2–2.5 min; a reviewer fixed 2 of
-12 traces and flagged 1. Read their completion notes for findings (unused routes, missing tests,
+12 traces and flagged 1. On Quest Coder (34 entry points, 230 files) the whole run, map by area plus
+every trace and review, took 11 min wall on 33 cards; reviewers fixed 16 of 31 traces and flagged 6.
+Short groups can share one card ("your groups are a, b, c"), so there are fewer workers starting up. Read their completion notes for findings (unused routes, missing tests,
 likely bugs) and pass them on.
 
 ### 5. Check the traces yourself
@@ -133,6 +140,21 @@ timeline and its diffs (use it when the recipient must not get history). Groups 
 are left out and listed, never shipped half-checked; `--require-review` also leaves out groups
 without a review. The flow panel shows each trace's verdict ("Checked/Corrected/Flagged by a second
 reader") and the Flows list marks flagged ones. Ship both files when the owner is still deciding.
+
+### 6b. Time-lapse (optional)
+Add `--timelapse` to `build_map.py`: a **Time-lapse** button plays the repo growing, one step per
+first-parent commit (one per merged PR), on today's map. Boxes appear with their first file; recent work
+glows and fades over 8 steps, with NEW / +lines labels; arrows draw in and fade out. The camera follows the
+work (Follow), with an overview every 25 steps. Each traced flow plays once when all its files exist (only
+the full flows when there are more than 12). Changes (C) lists the PR's files. Keys: Space, ← →, Esc.
+Authors are merged by email (GitHub noreply forms count as one person) under their latest name. `scripts/timeline.py` works out the steps and stops if replaying the history doesn't
+add up to today's map exactly.
+
+For a video: `node checks/record-timelapse.mjs <name>-flows.html --out <video>.mp4` (default 30 s of commits
+at 1080p/30 fps, plus 2–3 s per flow replay; `--no-flows`, `--seconds`, `--size`, `--fps`). It steps every
+animation frame by frame (no screen capture), so the result is the same on every run. Quest Coder:
+149 steps and 10 flow replays came to 58 s, rendered in 2.5 min. Needs ffmpeg. A video of private code
+shows its structure and file names: treat it like the map.
 
 ### 7. Check it in a browser
 ```bash
@@ -166,6 +188,10 @@ flow plays and every step shows the line it quotes, no page errors. Look at the 
   or a launcher held in a shell variable. Use cards there; never route around the guard.
 - `--split-full` adds agent time (each worker reads the code again): on botco a 13-entry group went
   from 359 s to 308 s wall but 562 s of worker time, with the short traces as the new long pole.
+- Atlas keeps files over 100 KB as outlines only. `build_map.py` gives a flow step in such a file its own
+  ±14 lines; without that, the browser check fails with "its line isn't shown".
+- Group names come from file names, except files a framework names (`route.ts`, `page.tsx`, `app.py`):
+  those group by their first meaningful folder (`app/api/party/boss/route.ts` → `party`).
 - A reviewer edit after `review.py stamp` makes that trace show as not reviewed (its fingerprint
   changed); stamp again after any fix. Editing `<g>.json` by hand later has the same effect, on purpose.
 - `make_groups.py` used to rebuild groups on every run; it now keeps `groups.json`'s groups. Pass

@@ -81,6 +81,79 @@ if (total) {
   check(`all ${total} flows play, and every step shows the line it quotes`, bad.length === 0, bad.slice(0, 4).join("; "));
 }
 
+// 4. The time-lapse, when the file has one.
+if (await page.evaluate(() => !!window.__timelapse)) {
+  const T = (expr) => page.evaluate(expr);
+  const steps = await T(() => window.__timelapse.steps), edgesBefore = await T(() => DATA.edges.length);
+  const sizes = () => T(() => { document.getAnimations().forEach((a) => a.finish()); return [...document.querySelectorAll(".n")].map((e) => `${e.dataset.id}:${e.style.left},${e.style.top},${e.style.width},${e.style.height}`).sort().join("|"); });
+  const sizesIn = await sizes();
+  await page.locator("#tlB").click(); await page.waitForTimeout(1500);
+  const intro = await T(() => document.getElementById("tlxCard").classList.contains("on") && document.getElementById("tlxCard").textContent);
+  check("entering shows the opening card", !!intro && intro.includes("merged PRs"), String(intro).slice(0, 80));
+  const boxes = await T(() => document.querySelectorAll(".n").length);
+  const first = await T(() => window.__timelapse.state());
+  await shot("4-timelapse-start");
+  await T(() => window.__timelapse.seek(Math.floor(window.__timelapse.steps / 2))); await shot("5-timelapse-middle");
+  const last = await T(() => { window.__timelapse.seek(window.__timelapse.steps - 1); return window.__timelapse.state(); });
+  await shot("6-timelapse-end");
+  check("the time-lapse starts small", first.shown.length < last.shown.length, `step 1: ${first.shown.length} boxes, last step: ${last.shown.length}`);
+  check("its last step is today's map", last.shown.length === boxes && last.ghosts.length === 0 && last.edges === edgesBefore,
+        `${last.shown.length} of ${boxes} boxes, ${last.edges} of ${edgesBefore} arrows`);
+  // Boxes only grow while it plays: replay the first 40 steps on a frame-by-frame clock (as the video recorder
+  // does) and look for any shown box that gets narrower or fainter from one frame to the next.
+  const steady = await T(() => {
+    const t = window.__timelapse, rec = { now: 0, start: new WeakMap() }, dt = 1000 / 30, bad = [];
+    const tick = () => { rec.now += dt; for (const a of document.getAnimations()) { if (!rec.start.has(a)) rec.start.set(a, rec.now - dt); a.pause();
+      a.currentTime = Math.min(rec.now - rec.start.get(a), a.effect?.getComputedTiming().endTime ?? Infinity); } };
+    const look = () => new Map([...document.querySelectorAll(".n:not(.tl-off)")].map((e) => [e.dataset.id, [e.getBoundingClientRect().width, +getComputedStyle(e).opacity]]));
+    t.seek(0); let last = look();
+    for (let i = 1; i <= Math.min(40, t.steps - 1); i++) {
+      t.seekAnimated(i);
+      for (let k = 0; k < 6; k++) { tick(); const now = look();
+        for (const [id, [w, o]] of now) { const was = last.get(id); if (was && (w < was[0] - 1 || o < was[1] - 0.05)) bad.push(`step ${i}: ${id}`); }
+        last = now; }
+    }
+    document.getAnimations().forEach((a) => a.finish());
+    return bad;
+  });
+  check("boxes never shrink or fade while it plays", steady.length === 0, steady.slice(0, 3).join(", "));
+  const again = await T(() => { const t = window.__timelapse; t.seek(70); const a = JSON.stringify(t.state()); t.seek(10); t.seek(70); return a === JSON.stringify(t.state()); });
+  check("seeking forward and back gives the same picture", again);
+  const cameo = await T(async () => {
+    const t = window.__timelapse, at = TIMELINE.frames.findIndex((f) => f.flows_born.some((id) => t.cameos.includes(id)));
+    if (at < 1) return "no flow to play";
+    document.getElementById("tlxS").value = "4"; document.getElementById("tlxS").dispatchEvent(new Event("change"));
+    t.seek(at - 1); t.play();
+    for (let k = 0; k < 80; k++) { await new Promise((r) => setTimeout(r, 50)); if (document.querySelector(".n[data-flow]")) { t.pause(); return document.getElementById("tlxT").textContent; } }
+    t.pause(); return "";
+  });
+  if (cameo !== "no flow to play") check("playing reaches a flow and plays it on the map", cameo.endsWith("works end to end"), cameo);
+  // What a step looks like: recent work is labelled, new arrows draw in, the search and zoom bars are out of the way.
+  const look = await T(() => { const t = window.__timelapse;
+    let i = 1; for (; i < t.steps; i++) { t.seek(i - 1); t.seekAnimated(i); if (document.querySelector("path.tl-draw")) break; }
+    const r = { labels: [...document.querySelectorAll(".n[data-tl-delta]")].map((e) => e.dataset.tlDelta), drawing: document.querySelectorAll("path.tl-draw").length,
+      glow: document.querySelectorAll(".n.tl-recent").length, chrome: ["find", "ui"].map((id) => getComputedStyle(document.getElementById(id)).display) };
+    document.getAnimations().forEach((a) => a.finish()); return r; });
+  check("a step labels what changed and lights it up", look.labels.some((l) => /^(NEW|\+)/.test(l)) && look.glow > 0, `${look.glow} lit, e.g. ${look.labels.slice(0, 2).join(", ")}`);
+  check("new arrows draw in", look.drawing > 0, `${look.drawing} drawing`);
+  check("the search and zoom bars hide during the time-lapse", look.chrome.every((d) => d === "none"), look.chrome.join(","));
+  const opened = await T(async () => { const t = window.__timelapse, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const i = TIMELINE.frames.findIndex((f, k) => k > 3 && Object.keys(f.changed).length); t.seek(i);
+    document.getElementById("tlxO").click(); await wait(400);
+    const panel = document.getElementById("tlxD"), rows = panel.querySelectorAll("li button").length, shown = getComputedStyle(panel).visibility === "visible";
+    panel.querySelector("button.tl").click(); await wait(1500);
+    return { rows, shown, hist: document.body.classList.contains("hist") && !document.body.classList.contains("tlx") }; });
+  check("Changes lists the PR's files, and opens it in the commit timeline", opened.shown && opened.rows > 0 && opened.hist, JSON.stringify(opened));
+  await page.keyboard.press("Escape"); await page.waitForTimeout(400);
+  await page.locator("#tlB").click(); await page.waitForTimeout(1200);
+  await page.keyboard.press("Escape"); await page.waitForTimeout(1200);
+  const back = await T(() => ({ edges: DATA.edges.length, hidden: document.querySelectorAll(".n.tl-off,.n.tl-ghost").length, bar: getComputedStyle(document.getElementById("tlx")).display }));
+  const sizesOut = await sizes();
+  check("Esc leaves the time-lapse and restores today's map", back.edges === edgesBefore && back.hidden === 0 && back.bar === "none" && sizesOut === sizesIn,
+        JSON.stringify(back) + (sizesOut === sizesIn ? "" : "; boxes didn't get their sizes back"));
+  check(`the time-lapse has one step per commit`, steps === (await T(() => DATA.history?.commits?.length)), `${steps} steps`);
+}
+
 check("no page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 console.log(results.join("\n"));
 await browser.close();

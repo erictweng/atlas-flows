@@ -1,0 +1,94 @@
+"""Tests for list_entries.py's Next.js, http.server and npm-script listers, fetch-method callers, and group keys.
+
+Run: python -m unittest discover -s tests
+"""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import make_groups  # noqa: E402
+
+FILES = {
+    "app/api/things/route.ts": "import x from 'y';\n\nexport async function GET() {\n  return 1;\n}\n\n/** Adds a thing. */\nexport async function POST(r: Request) {\n  return 2;\n}\n",
+    "app/api/things/[id]/route.ts": "export const DELETE = async () => 1;\n",
+    "app/(shop)/cart/route.ts": "async function PUT() {}\nexport { PUT };\n",
+    "app/page.tsx": "\"use client\";\n// The home page.\nexport default function Home() { return null; }\n",
+    "app/admin/[...slug]/page.tsx": "export default function Admin() { return null; }\n",
+    "components/things.tsx": (
+        "export async function load() { return fetch(\"/api/things\"); }\n"
+        "export async function add() {\n  return fetch(\"/api/things\", {\n    method: \"POST\",\n    body: \"{}\",\n  });\n}\n"
+        "export const drop = (id: string) => fetch(`/api/things/${id}`, { method: \"DELETE\" });\n"
+        "export const cfg = { endpoint: \"/api/things\" };\n"
+        "export const link = <a href=\"/\">home</a>;\n"
+    ),
+    "lib/client.ts": "export const run = (base: string) => fetch(`${base}/v1/runs`, { method: \"POST\" });\n",
+    "runner/service/app.py": (
+        "from http.server import BaseHTTPRequestHandler\n\nclass Handler(BaseHTTPRequestHandler):\n"
+        "    def do_GET(self):\n        if self.path not in {\"/health\", \"/ready\"}:\n            return None\n\n"
+        "    def do_POST(self):\n        \"\"\"Grade one run.\"\"\"\n        if self.path != \"/v1/runs\":\n            return None\n\n\ndef main():\n    pass\n"
+    ),
+    "scripts/build.py": "import sys\n\n\ndef main():\n    print('built')\n",
+    "package.json": json.dumps({"scripts": {"build:packs": "python3 scripts/build.py", "test:packs": "python3 scripts/build.py --check",
+                                            "dev": "next dev", "serve": "python3 runner/service/app.py"}}),
+}
+
+
+class ListEntriesTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = pathlib.Path(tempfile.mkdtemp()) / "repo"
+        for name, text in FILES.items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text(text)
+        out = self.repo.parent / "flows"
+        run = subprocess.run([sys.executable, str(SCRIPTS / "list_entries.py"), "--repo", str(self.repo), "--out", str(out),
+                              "--next", "app", "--http-server", "runner/service/app.py", "--npm-scripts",
+                              "--web", "components", "--web", "lib", "--web", "app"], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.entries = {e["id"]: e for e in json.loads((out / "entries.json").read_text())}
+
+    def test_next_routes_and_pages(self):
+        self.assertEqual(self.entries["GET /api/things"]["line"], 3)
+        self.assertEqual(self.entries["POST /api/things"]["doc"], "Adds a thing.")
+        self.assertIn("DELETE /api/things/{id}", self.entries)
+        self.assertIn("PUT /cart", self.entries)  # (shop) is a route group, export { PUT } counts
+        self.assertEqual(self.entries["PAGE /"]["kind"], "page")
+        self.assertEqual(self.entries["PAGE /"]["doc"], "The home page.")
+        self.assertIn("PAGE /admin/{slug}", self.entries)
+
+    def test_fetch_methods_decide_the_caller(self):
+        calls = lambda e: [c.split(":")[1] for c in self.entries[e]["web_calls"]]  # noqa: E731
+        self.assertEqual(calls("GET /api/things"), ["1", "9"])  # the plain fetch, and the config object (any method)
+        self.assertEqual(calls("POST /api/things"), ["3", "9"])  # method on a later line
+        self.assertEqual(calls("DELETE /api/things/{id}"), ["8"])
+        self.assertEqual(self.entries["PAGE /"]["web_calls"], ["components/things.tsx:10"])  # only the link, not every "/"
+        self.assertEqual(self.entries["POST /v1/runs"]["web_calls"], ["lib/client.ts:1"])  # `${base}/v1/runs`
+
+    def test_http_server_and_npm_scripts(self):
+        self.assertEqual({k for k in self.entries if k.startswith(("GET /h", "GET /r", "POST /v"))}, {"GET /health", "GET /ready", "POST /v1/runs"})
+        self.assertEqual(self.entries["POST /v1/runs"]["doc"], "Grade one run.")
+        self.assertEqual(self.entries["npm run build:packs"]["file"], "scripts/build.py")
+        self.assertEqual(self.entries["npm run build:packs"]["line"], 4)
+        self.assertEqual(self.entries["npm run serve"]["file"], "runner/service/app.py")
+        self.assertNotIn("npm run test:packs", self.entries)
+        self.assertNotIn("npm run dev", self.entries)
+
+    def test_group_keys_skip_framework_file_names(self):
+        key = lambda i: make_groups.group_key(self.entries[i])  # noqa: E731
+        self.assertEqual(key("GET /api/things"), "things")
+        self.assertEqual(key("DELETE /api/things/{id}"), "things")
+        self.assertEqual(key("PUT /cart"), "cart")
+        self.assertEqual(key("PAGE /"), "pages")
+        self.assertEqual(key("POST /v1/runs"), "runner")
+        self.assertEqual(key("npm run serve"), "commands")
+
+
+if __name__ == "__main__":
+    unittest.main()

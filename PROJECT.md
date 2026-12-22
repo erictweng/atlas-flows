@@ -3,7 +3,7 @@
 Every feature flow of a codebase, entry point to end, in one clickable offline HTML file.
 Built on top of Atlas (papapitufo/atlas, MIT, tested at `1c027e4`).
 
-- Repo: https://github.com/erictweng/atlas-flows (private) · local `~/projects/atlas-flows`
+- Repo: https://github.com/erictweng/atlas-flows (public) · local `~/projects/atlas-flows`
 - Hermes skill: `atlas-flows` (`~/.hermes/skills/software-development/atlas-flows/SKILL.md`, a copy of this repo's `SKILL.md`; the repo copy is the source of truth)
 - Discord thread: Project — Atlas Flows · `1583913286267838529`
 - Origin: built during the Collection Feedback (botco) handoff, thread `1580106240711856152`, 2026-12-16/19.
