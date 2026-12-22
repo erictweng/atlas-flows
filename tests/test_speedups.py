@@ -279,6 +279,44 @@ FAKE_WORKER = textwrap.dedent("""\
 """)
 
 
+class WhyTest(ReviewTest):
+    """A trace's why line: quoted from the repo, or marked inferred; never a bare claim."""
+
+    def problems(self, why, *flags):
+        data = json.loads((self.flows / "routes.json").read_text())
+        data["traces"][0].pop("why", None)
+        if why is not None:
+            data["traces"][0]["why"] = why
+        (self.flows / "routes.json").write_text(json.dumps(data))
+        (self.repo / "NOTES.md").write_text("# Notes\nManagers approve changes before everyone sees them.\n")
+        out = run("verify.py", "--flows", self.flows, "--repo", self.repo, "routes", *flags, check=False).stdout
+        return [line for line in out.split("\n") if "why" in line]
+
+    def test_quoted_inferred_and_refused(self):
+        quoted = {"text": "Managers approve changes first.", "source": "NOTES.md:2", "quote": "Managers approve changes before everyone sees them."}
+        self.assertEqual(self.problems(quoted), [])
+        self.assertEqual(self.problems({"text": "Managers approve changes first.", "inferred": "the route's name and its checks"}), [])
+        self.assertEqual(self.problems(None), [])  # optional unless asked for
+        self.assertIn("needs `text`", self.problems(None, "--require-why")[0])
+        self.assertIn("does not contain", self.problems({**quoted, "quote": "Anyone can approve changes."})[0])
+        self.assertIn("has no line", self.problems({**quoted, "source": "NOTES.md:99"})[0])
+        self.assertIn("at most 12 words", self.problems({**quoted, "text": " ".join(["word"] * 13)})[0])
+        self.assertIn("inferred from", self.problems({"text": "Managers approve changes first."})[0])
+        self.assertIn("not both", self.problems({**quoted, "inferred": "the route's name too"})[0])
+
+    def test_adding_a_why_keeps_a_review_verdict(self):
+        verdicts = {t: {"verdict": "ok"} for t in ("list-things", "add-thing", "remove-thing")}
+        self.review("start", "routes")
+        (self.flows / "routes.review.json").write_text(json.dumps({"traces": verdicts}))
+        self.review("stamp", "routes")
+        self.problems({"text": "People see their things.", "inferred": "the route's name"})
+        self.assertIn("reviewed", self.review("check", "routes").stdout)
+        data = json.loads((self.flows / "routes.json").read_text())
+        data["traces"][0]["sentence"] += " More."
+        (self.flows / "routes.json").write_text(json.dumps(data))
+        self.assertNotEqual(self.review("check", "routes", check=False).returncode, 0)  # a real change still undoes it
+
+
 class RunWorkersTest(Fixture):
     def test_tracers_then_reviewers_with_a_retry(self):
         run("make_groups.py", "--flows", self.flows, "--min", "1", "--atlas-html", self.tmp / "atlas.html")

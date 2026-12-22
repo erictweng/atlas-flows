@@ -62,6 +62,7 @@ Every entry point of your group must appear in the `entries` of at least one tra
   "level": "short",
   "entries": ["POST /api/proposals/{proposal_id}/approve"],
   "sentence": "One sentence: what comes in, what happens to it, what goes out.",
+  "why": {"text": "Who needs this and what for, 12 words at most.", "source": "docs/FILE.md:12", "quote": "words copied from that line"},
   "steps": [
     {"layer": "screen", "file": "web/src/components/Proposals.tsx", "line": 120,
      "text": "onClick={() => approve(proposal.id)}", "does": "The reviewer presses Approve on a proposal."}
