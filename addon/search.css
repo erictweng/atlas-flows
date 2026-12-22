@@ -222,3 +222,25 @@
 #overview h4{break-after:avoid}
 #overview li,#overview details,#overview p{break-inside:avoid}
 #overview>.w:first-child,#overview .lead{column-span:all}
+/* a plan that carries meaning: a why line per flow, a sample row, one line per step, a picture on rule steps, data on press */
+#codeM p.why{font:600 14px/1.4 Inter,sans-serif;color:var(--ink);margin:2px 0 4px}
+#codeM .who{display:inline-block;margin-right:7px;padding:1px 7px;border-radius:999px;font:700 10px/1.5 Inter,sans-serif;letter-spacing:.04em;text-transform:uppercase;vertical-align:1px;color:var(--acc);border:1px solid color-mix(in srgb,var(--acc) 60%,transparent)}
+#codeM .who.as{margin:0 0 0 7px;color:var(--mute);border-style:dashed;border-color:color-mix(in srgb,var(--ink) 40%,transparent);cursor:help}
+#codeM p.smp{font-size:11.5px;color:var(--mute);margin:0 0 2px}
+#overview ol.flows button small.why{display:block;margin-top:2px;font:400 12px/1.35 Inter,sans-serif;color:var(--mute)}
+#overview ol.flows button.play:has(small.why){text-align:left}
+#codeM .steps.rich li>span{flex:1;min-width:0}
+#codeM .steps li em.ex{display:block;margin-top:5px;font:600 12.5px/1.4 Inter,sans-serif;font-style:normal;color:var(--ink)}
+#codeM .steps li button.fold{display:block;margin-top:7px;padding:3px 9px;font:600 11.5px Inter,sans-serif;border-color:var(--acc);color:var(--acc)}
+#codeM .steps li button.fold[aria-expanded="true"]{background:color-mix(in srgb,var(--acc) 12%,var(--card))}
+#codeM .steps li .dat{margin-top:6px;cursor:default}
+#codeM .steps li .dat>small{display:block;margin:0 0 2px}
+#code .ty td.sv{font:600 12px/1.35 ui-monospace,Menlo,monospace;color:var(--ink)}
+#code .st span.sv{font:600 12px ui-monospace,Menlo,monospace;color:var(--ink);margin-left:4px}
+#codeM .pic{margin:8px 2px 2px;font:600 11.5px/1 Inter,sans-serif;color:var(--ink)}
+#codeM .pic .pl{position:relative;height:16px}
+#codeM .pic .pl span{position:absolute;top:2px;white-space:nowrap;padding:0 3px}
+#codeM .pic .pl .gp{color:#9a5b00}
+#codeM .pic .pb{position:relative;height:10px;margin:2px 0;border-radius:5px;background:color-mix(in srgb,var(--ink) 12%,transparent)}
+#codeM .pic .pg{position:absolute;top:0;bottom:0;background:color-mix(in srgb,#e8a13a 70%,transparent)}
+#codeM .pic .pt{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--ink)}

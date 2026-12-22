@@ -210,7 +210,7 @@ function showInfo(id, line, query) {
 
 // Play one flow: number its boxes on the map, list its steps, show the code of the current step.
 async function playFlow(trace, at = 0) {
-  flow = trace; flowAt = at; found = new Set(flowBoxes(trace));
+  flow = trace; flowAt = at; found = new Set(flowBoxes(trace)); dataOpen = false;
   await loadSource(); showFlow();
   await reveal([...found], null);
   flash("The numbers on the map are the steps, start to end. Press Next or the right arrow to walk through. Esc closes the flow.");
@@ -219,15 +219,20 @@ function showFlow() {
   const t = flow, step = t.steps[flowAt];
   codeBox.classList.remove("ov", "low"); codeBox.dataset.id = ""; codeBox.classList.add("flow", "on");
   codeT.textContent = t.title;
-  let html = t.planned
+  const rich = isRich(t), why = t.why, sample = rich && planOf(t.proposal)?.sample;
+  let html = rich
+    ? `<p class="w">Planned flow · not built</p>` + (why?.text ? `<p class="why">${why.user ? `<span class="who">${esc(why.user)}</span>` : ""}${esc(why.text)}${why.assumed ? `<span class="who as" title="${esc(why.assumed)}">assumed</span>` : ""}</p>` : `<p>${esc(t.sentence)}</p>`)
+      + (sample?.name ? `<p class="smp">Sample: ${esc(sample.name)}.${sample.note ? ` ${esc(sample.note)}` : ""}</p>` : "")
+    : t.planned
     ? `<p class="w">Planned flow · proposal ${esc(t.proposal)} · not built${t.entries.some((e) => !e.startsWith("planned:")) ? ` · uses <span class="mono">${esc(t.entries.join("  +  "))}</span>` : ""}</p><p>${esc(t.sentence)}</p>`
     : `<p class="w mono">${esc(t.entries.join("  +  "))}${t.level === "full" ? " · full trace" : ""}</p><p>${esc(t.sentence)}</p>`;
   if (t.review) html += `<p class="rv ${esc(t.review.verdict)}"><b>${REVIEWED[t.review.verdict] || "Reviewed"}</b>${t.review.note ? `: ${esc(t.review.note)}` : ""}</p>`;
-  html += `<ol class="steps">${t.steps.map((s, i) => `<li data-step="${i}"${i === flowAt ? ' class="cur"' : ""}><b>${i + 1}</b><span><i>${LAYER[s.layer] || esc(s.layer)}</i>${esc(s.does)}<small>${stepWhere(s)}${stepBox(s) ? "" : " · not a box on the map"}</small>${stepData(s, i === flowAt)}</span></li>`).join("")}</ol>`;
+  // a plan that carries meaning: a step that is not current is its number, layer and sentence, nothing more
+  html += `<ol class="steps${rich ? " rich" : ""}">${t.steps.map((s, i) => `<li data-step="${i}"${i === flowAt ? ' class="cur"' : ""}><b>${i + 1}</b><span><i>${LAYER[s.layer] || esc(s.layer)}</i>${esc(s.does)}${rich ? "" : `<small>${stepWhere(s)}${stepBox(s) ? "" : " · not a box on the map"}</small>`}${stepData(s, i === flowAt)}</span></li>`).join("")}</ol>`;
   const tables = (t.ends.tables || []).map((x) => (N.has("t:" + x.name) ? `<button type="button" data-go="t:${esc(x.name)}">${esc(x.name)} · ${esc(x.how)}</button>` : `<span>${esc(x.name)} · ${esc(x.how)}</span>`)).join("");
   if (tables) html += `<div class="c"><span class="l">Tables</span>${tables}</div>`;
   for (const o of t.ends.outside || []) html += `<div class="c"><span class="l">Outside</span><span class="t"><b>${esc(o.name)}</b>: ${esc(o.how || "")}</span></div>`;
-  html += `<div class="c"><span class="l">Returns</span><span class="t">${esc(t.ends.returns)}</span></div>`;
+  if (!rich || dataOpen) html += `<div class="c"><span class="l">Returns</span><span class="t">${esc(t.ends.returns)}</span></div>`;
   if (t.level === "full" && t.failure) {
     html += `<div class="more"><p><span class="l">Follows</span>${esc(t.data || "")}</p>`;
     html += `<p><span class="l">The test says</span>${esc(t.contract?.says || "")}${t.contract?.file ? ` <code>${esc(shortPath(t.contract.file))}:${t.contract.line}</code>` : ""}</p>`;
@@ -263,7 +268,8 @@ codeN.addEventListener("click", (ev) => {
   if (el.dataset.whole) reveal([...found], null); else goStep(flowAt + +el.dataset.nav);
 });
 codeM.addEventListener("click", async (ev) => {
-  const stepEl = ev.target.closest("li[data-step]"); if (stepEl) { goStep(+stepEl.dataset.step); return; }
+  if (ev.target.closest("button[data-fold]")) { dataOpen = !dataOpen; showFlow(); return; } // "Show data": stays as set while the reader steps
+  const stepEl = ev.target.closest("li[data-step]"); if (stepEl) { if (ev.target.closest(".dat") && +stepEl.dataset.step === flowAt) return; goStep(+stepEl.dataset.step); return; }
   const el = ev.target.closest("button"); if (!el) return;
   if (el.dataset.play) { playFlow(TRACES.find((t) => t.id === el.dataset.play)); return; }
   if (el.dataset.spot) { const spot = flow[el.dataset.spot]; codeAt(spot); codeN.querySelector("span").innerHTML = `<code>${esc(shortPath(spot.file))}:${spot.line}</code>`; return; }

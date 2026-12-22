@@ -1,13 +1,14 @@
 // Check a built code map the way a reader uses it: opened from disk, network off.
-//   node checks/check-map.mjs <map.html> [screenshots dir]
+//   node checks/check-map.mjs <map.html> [screenshots dir] [base map.html]
 // Needs @playwright/test (npm install in this folder, then: npx playwright install chromium).
-// Exits 1 if any check fails.
+// The base map (optional) is the same plan built from an older page: a plan map's panel must then show fewer
+// words at every step than the base does. Exits 1 if any check fails.
 import { chromium } from "@playwright/test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-const [file, out = "map-check-shots"] = process.argv.slice(2);
-if (!file) { console.error("usage: node checks/check-map.mjs <map.html> [screenshots dir]"); process.exit(2); }
+const [file, out = "map-check-shots", baseFile] = process.argv.slice(2);
+if (!file) { console.error("usage: node checks/check-map.mjs <map.html> [screenshots dir] [base map.html]"); process.exit(2); }
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
@@ -21,6 +22,22 @@ const results = [];
 const check = (name, ok, note = "") => results.push(`${ok ? "PASS" : "FAIL"}  ${name}${note ? ` (${note})` : ""}`);
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
 const input = page.locator("#findI"), list = page.locator("#findR"), panel = page.locator("#code");
+// Words a reader sees in the panel at each step of each planned flow, data folded (code lines are not counted).
+const measureWords = async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms)), api = window.__plans;
+  const words = (s) => (String(s || "").match(/\S*[\p{L}\p{N}]\S*/gu) || []).length, steps = [];
+  for (const t of FLOWS.filter((t) => t.planned && (!api.rich || api.rich(t)))) {
+    await api.play(t.id, 0); await wait(80);
+    for (let i = 0; i < t.steps.length; i++) {
+      api.go(i); await wait(40);
+      const lis = [...document.querySelectorAll("#codeM ol.steps > li")], b = document.getElementById("codeB");
+      const text = ["codeT", "codeM", "codeN"].map((id) => document.getElementById(id).innerText).join(" ") + (b.querySelector(".plan") && b.style.display !== "none" ? " " + b.innerText : "");
+      steps.push({ id: t.id, flow: t.title, step: i + 1, cur: words(lis[i]?.innerText), other: Math.max(0, ...lis.filter((_, k) => k !== i).map((l) => words(l.innerText))), panel: words(text) });
+    }
+  }
+  document.getElementById("codeX").click();
+  return { steps };
+};
 
 // 1. The map draws, and its data loaded from inside the file.
 check("the map draws its top level", (await page.locator(".n").count()) > 0, `${await page.locator(".n").count()} boxes`);
@@ -227,6 +244,8 @@ if (await page.evaluate(() => typeof PROPOSALS !== "undefined" && Array.isArray(
         for (let i = 0; i < steps.length; i++) {
           const st = steps[i]; if (!(st.in || st.out || st.uses || st.changes)) continue;
           out.steps++; api.go(i); await wait(70);
+          // a plan that carries meaning folds the cards behind "Show data": press it first (it stays open while stepping)
+          if (api.rich?.() && !api.dataOpen()) { document.querySelector("#codeM li.cur button[data-fold]")?.click(); await wait(40); }
           const li = document.querySelector("#codeM li.cur"), io = li?.querySelector("em.io")?.textContent || "", where = `${f.id} step ${i + 1}`;
           for (const k of ["in", "out"]) if (st[k] && !io.includes(st[k])) out.io.push(`${where}: ${k} not shown`);
           const cards = new Map([...(li?.querySelectorAll(".ty") || [])].map((e) => [e.dataset.type, e]));
@@ -298,6 +317,89 @@ if (await page.evaluate(() => typeof PROPOSALS !== "undefined" && Array.isArray(
     });
     check("first view: the whole map sits clear of the overview, and the overview fills its panel", View.first.length === 0, View.first.slice(0, 3).join("; "));
     check(`while a planned flow plays, the current step's box and the one it came from are never under the panel (${View.n} steps)`, View.steps.length === 0 && View.n > 0, View.steps.slice(0, 3).join("; "));
+  }
+
+  // 8. What a plan means, with few words (only when a proposal carries a why, a sample row, examples or pictures):
+  //    a why line per flow, a picture on rule steps, one sample row, and steps that are one line until pressed.
+  if (await page.evaluate(() => PROPOSALS.some((p) => p.sample || p.flows.some((f) => f.why)))) {
+    const Mn = await page.evaluate(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms)), api = window.__plans, R = (el) => el.getBoundingClientRect();
+      const out = { why: [], whyN: 0, pic: [], picN: 0, ex: [], exN: 0, sv: [], svN: 0, fold: [] };
+      const cur = () => document.querySelector("#codeM li.cur"), press = async () => { cur()?.querySelector("button[data-fold]")?.click(); await wait(60); };
+      const traces = FLOWS.filter((t) => t.planned && api.rich(t));
+      api.overview(); await wait(80);
+      for (const t of traces) {
+        if (!t.why?.text) continue; out.whyN++;
+        const small = document.querySelector(`#overview button[data-play="${CSS.escape(t.id)}"] small.why`);
+        if (small?.textContent !== t.why.text) out.why.push(`${t.title}: no why under its button in the overview`);
+      }
+      for (const t of traces) {
+        await api.play(t.id, 0); await wait(100);
+        const why = document.querySelector("#codeM p.why"), list = document.querySelector("#codeM ol.steps");
+        if (t.why?.text) {
+          if (!why || !why.textContent.includes(t.why.text) || !(why.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING)) out.why.push(`${t.title}: no why at the top of its panel`);
+          else if (t.why.user && why.querySelector(".who")?.textContent !== t.why.user) out.why.push(`${t.title}: the user's tag is missing`);
+          if ([...document.querySelectorAll("#codeM > p")].some((p) => p.textContent === t.sentence)) out.why.push(`${t.title}: the old paragraph of step sentences is still there`);
+        }
+        const sample = PROPOSALS.find((p) => p.name === t.proposal)?.sample;
+        if (sample?.name) { const s = [...document.querySelectorAll("#codeM p.smp")]; if (s.length !== 1 || !s[0].textContent.includes(`Sample: ${sample.name}.`)) out.ex.push(`${t.title}: the sample is not said once`); }
+        for (let i = 0; i < t.steps.length; i++) {
+          const st = t.steps[i]; if (!st.example && !st.picture) continue;
+          api.go(i); await wait(60); const li = cur(), where = `${t.title} step ${i + 1}`;
+          if (st.example) { out.exN++; if (li?.querySelector("em.ex")?.textContent !== st.example) out.ex.push(`${where}: its example isn't shown`); }
+          if (st.picture) {
+            out.picN++; li.scrollIntoView({ block: "nearest" }); await wait(30);
+            const pic = li.querySelector(".pic"), box = R(document.getElementById("codeM")); if (!pic) { out.pic.push(`${where}: no picture`); continue; }
+            const labels = [...pic.querySelectorAll(".mk, .gp")];
+            for (const m of st.picture.marks) if (!labels.some((l) => l.textContent === `${m.label} ${m.value}${st.picture.unit || ""}`)) out.pic.push(`${where}: mark "${m.label}" isn't drawn`);
+            if (pic.querySelectorAll(".pt").length !== st.picture.marks.length) out.pic.push(`${where}: ${pic.querySelectorAll(".pt").length} ticks for ${st.picture.marks.length} marks`);
+            if (st.picture.gap && !labels.some((l) => l.classList.contains("gp") && l.textContent === st.picture.gap)) out.pic.push(`${where}: the gap label isn't drawn`);
+            for (const l of labels) { const r = R(l); if (r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom || !r.width) out.pic.push(`${where}: "${l.textContent}" is outside the panel`); }
+            labels.forEach((a, j) => labels.slice(j + 1).forEach((b) => { const p = R(a), q = R(b); if (Math.min(p.right, q.right) > Math.max(p.left, q.left) && Math.min(p.bottom, q.bottom) > Math.max(p.top, q.top)) out.pic.push(`${where}: "${a.textContent}" overlaps "${b.textContent}"`); }));
+          }
+        }
+        // the sample row on the type cards, once the data is open
+        if (!sample?.values) continue;
+        for (let i = 0; i < t.steps.length; i++) {
+          api.go(i); await wait(40); if (!api.dataOpen()) await press();
+          for (const card of cur()?.querySelectorAll(".ty") || []) for (const tr of card.querySelectorAll("tr")) {
+            const key = `${card.dataset.type}.${tr.cells[0].textContent.replace("?", "")}`; if (!Object.hasOwn(sample.values, key)) continue;
+            out.svN++; if (!tr.cells[2]?.textContent.startsWith(String(sample.values[key]))) out.sv.push(`${t.title} step ${i + 1}: ${key} doesn't show ${sample.values[key]}`);
+          }
+        }
+      }
+      // "Show data" opens and folds the cards, and stays as set while the reader steps
+      const t = traces.find((x) => x.steps.filter((s) => s.in || s.out || s.uses || s.changes).length >= 2);
+      if (!t) out.fold.push("no flow with two steps that carry data");
+      else {
+        const at = t.steps.map((s, i) => [s, i]).filter(([s]) => s.in || s.out || s.uses || s.changes).map(([, i]) => i);
+        const cards = () => cur()?.querySelectorAll(".ty, .sts, .spec").length || 0;
+        await api.play(t.id, at[0]); await wait(100);
+        if (document.querySelectorAll("#codeM .ty, #codeM .sts, #codeM .spec").length || api.dataOpen()) out.fold.push("the data is open before it is pressed");
+        await press(); if (!cards() || cur().querySelector("button[data-fold]")?.getAttribute("aria-expanded") !== "true") out.fold.push("pressing Show data doesn't open the cards");
+        api.go(at[1]); await wait(60); if (!cards()) out.fold.push("the data folds again after a step");
+        document.querySelector('#codeN button[data-nav="-1"]')?.click(); await wait(60); if (!api.dataOpen() || !cur()?.querySelector(".dat")) out.fold.push("the data folds again after Back");
+        await press(); if (cards() || document.querySelectorAll("#codeM .ty").length) out.fold.push("pressing it again doesn't fold the cards");
+        api.go(at[1]); await wait(60); if (cards()) out.fold.push("the data opens again by itself after a step");
+      }
+      document.getElementById("codeX").click();
+      return out;
+    });
+    // the text budget: every step of every planned flow, data folded
+    const words = await page.evaluate(measureWords);
+    writeFileSync(`${out}/words.json`, JSON.stringify(words, null, 1));
+    const over = words.steps.filter((s) => s.cur > 45 || s.other > 20).map((s) => `${s.flow} step ${s.step}: ${s.cur} words on the current step, up to ${s.other} on the others`);
+    let base = null;
+    if (baseFile) { const bp = await ctx.newPage(); await bp.goto("file://" + path.resolve(baseFile)); await bp.waitForTimeout(3500); base = await bp.evaluate(measureWords); await bp.close(); writeFileSync(`${out}/words-base.json`, JSON.stringify(base, null, 1)); }
+    const more = base ? words.steps.filter((s) => { const b = base.steps.find((x) => x.id === s.id && x.step === s.step); return !b || s.panel >= b.panel; }).map((s) => `${s.flow} step ${s.step}: ${s.panel} words`) : [];
+    const sum = (w, f) => w.steps.filter((s) => s.flow === f).reduce((n, s) => n + s.panel, 0);
+    const per = [...new Set(words.steps.map((s) => s.flow))].map((f) => `${f}: ${base ? `${sum(base, f)} -> ` : ""}${sum(words, f)}`).join("; ");
+    check(`every planned flow says why at the top of its panel and under its button in the overview (${Mn.whyN} flows)`, Mn.why.length === 0 && Mn.whyN > 0, Mn.why.slice(0, 3).join("; "));
+    if (Mn.picN) check(`a rule step's picture draws every mark and the gap, inside the panel, no labels overlapping (${Mn.picN} pictures)`, Mn.pic.length === 0, Mn.pic.slice(0, 3).join("; "));
+    check(`a step's example is shown, the sample is named once, and open type cards show its values (${Mn.exN} examples, ${Mn.svN} values)`, Mn.ex.length + Mn.sv.length === 0 && (Mn.exN + Mn.svN) > 0, [...Mn.ex, ...Mn.sv].slice(0, 3).join("; "));
+    check(`text budget, data folded: a step at most 20 words, the current one at most 45${base ? ", and fewer words in the panel than the base map at every step" : " (no base map given: not compared)"}`,
+          over.length + more.length === 0 && words.steps.length > 0, [...over, ...more].slice(0, 3).join("; ") || `panel words per flow ${per}`);
+    check("Show data opens and folds the cards, and stays as set while stepping", Mn.fold.length === 0, Mn.fold.join("; "));
   }
 }
 
