@@ -68,19 +68,21 @@ if (total) {
     for (const t of FLOWS) {
       document.getElementById("findI").value = "";
       document.getElementById("flowsB").click(); await wait(20);
-      const row = [...document.querySelectorAll("#findR button")].find((b) => b.querySelector("b").textContent === t.title && b.innerText.includes(t.entries[0]));
+      const row = [...document.querySelectorAll("#findR button")].find((b) => b.querySelector("b").textContent === t.title && b.innerText.includes(t.entries[0] || ""));
       if (!row) { problems.push(`${t.id}: not in the list`); continue; }
       row.click(); await wait(700);
       for (let i = 0; i < t.steps.length; i++) {
         const at = document.querySelector("#codeB div.at");
-        if (!at || !squash(at.textContent).includes(squash(t.steps[i].text))) problems.push(`${t.id} step ${i + 1}: its line isn't shown`);
+        if (t.steps[i].planned) { // a planned step has no code: it shows its spec words, and no code line at all
+          if (at || document.querySelector("#codeB u") || !document.querySelector("#codeB .plan")) problems.push(`${t.id} step ${i + 1}: a planned step shows code`);
+        } else if (!at || !squash(at.textContent).includes(squash(t.steps[i].text))) problems.push(`${t.id} step ${i + 1}: its line isn't shown`);
         document.querySelector('#codeN button[data-nav="1"]')?.click(); await wait(15);
       }
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(40);
     }
     return problems;
   });
-  check(`all ${total} flows play, and every step shows the line it quotes`, bad.length === 0, bad.slice(0, 4).join("; "));
+  check(`all ${total} flows play, and every step shows the line it quotes (planned steps: no code)`, bad.length === 0, bad.slice(0, 4).join("; "));
 }
 
 // 4. The time-lapse, when the file has one.
@@ -154,6 +156,58 @@ if (await page.evaluate(() => !!window.__timelapse)) {
   check("Esc leaves the time-lapse and restores today's map", back.edges === edgesBefore && back.hidden === 0 && back.bar === "none" && sizesOut === sizesIn,
         JSON.stringify(back) + (sizesOut === sizesIn ? "" : "; boxes didn't get their sizes back"));
   check(`the time-lapse has one step per commit`, steps === (await T(() => DATA.history?.commits?.length)), `${steps} steps`);
+}
+
+// 6. Proposals (planned, not built): drawn outside the real system, no code anywhere, arrows into the real
+//    boxes they will call, a banner with the right counts, and one switch that hides them.
+if (await page.evaluate(() => typeof PROPOSALS !== "undefined" && Array.isArray(PROPOSALS) && PROPOSALS.length > 0)) {
+  await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+  const P = await page.evaluate(async () => {
+    const { D, viewCode, proposalOf, rep } = window.__plans;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)), R = (id) => document.querySelector(`.n[data-id="${CSS.escape(id)}"]`)?.getBoundingClientRect();
+    const out = { code: [], outside: [], arrows: [], used: [], facing: [], parts: 0 };
+    for (const p of PROPOSALS) {
+      for (const id of Object.keys(p.parts)) {
+        out.parts++;
+        await viewCode(id); await wait(60);
+        const shows = document.querySelectorAll("#codeB u, #codeB div.at").length || document.getElementById("codeB").style.display !== "none" && document.getElementById("codeB").textContent.trim();
+        if (shows || !document.querySelector("#codeM .planned-note")) out.code.push(id);
+      }
+      const box = R(p.system), others = D.nodes.filter((n) => n.parent === D.root && n.id !== p.system && !n.proposal).map((n) => [n.id, R(n.id)]).filter(([, r]) => r);
+      if (!box) out.outside.push(`${p.name}: not drawn`);
+      else for (const [id, r] of others) if (Math.min(box.right, r.right) > Math.max(box.left, r.left) && Math.min(box.bottom, r.bottom) > Math.max(box.top, r.top)) out.outside.push(`${p.name} overlaps ${id}`);
+      // the parts that call the real system face it: no other planned part between them and the host
+      const callers = new Set(p.attachments.map((a) => a.from)), hostX = R(DATA.nodes.find((n) => n.parent === DATA.root && n.kind === "system" && !n.proposal)?.id || "")?.x;
+      if (box && hostX != null) for (const id of Object.keys(p.parts)) {
+        if (callers.has(id) || !R(id)) continue;
+        for (const c of callers) if (R(c) && (hostX < box.x ? R(id).x + 1 < R(c).x : R(id).x - 1 > R(c).x)) out.facing.push(`${id} sits between ${c} and the real system`);
+      }
+      for (const a of p.attachments) {
+        if (!D.edges.some((e) => e.s === a.from && e.t === "f:" + a.file)) out.arrows.push(`${a.from} -> ${a.file}`);
+        const host = document.querySelector(`.n[data-id="${CSS.escape(rep("f:" + a.file))}"]`);
+        if (!host?.dataset.used?.includes(p.name)) out.used.push(a.file);
+      }
+    }
+    document.getElementById("codeX").click(); await wait(100);
+    const banner = document.getElementById("plans")?.innerText || "";
+    const sum = (k) => PROPOSALS.reduce((n, p) => n + p[k], 0), open = PROPOSALS.reduce((n, p) => n + p.questions.filter((q) => !q.answer).length, 0);
+    out.banner = banner.includes(`${sum("quoted")} quoted`) && banner.includes(`${sum("assumed")} assumed`) && banner.includes(`${open} question`) && /not built/.test(banner);
+    const seen = () => ({ boxes: [...document.querySelectorAll(".n.prop")].filter((e) => e.offsetParent !== null).length,
+                          edges: D.edges.filter((e) => proposalOf(e.s) || proposalOf(e.t)).length, used: document.querySelectorAll(".n[data-used]").length });
+    out.before = seen(); document.getElementById("plansT").click(); await wait(300);
+    out.hidden = seen(); document.getElementById("plansT").click(); await wait(300);
+    out.after = seen();
+    return out;
+  });
+  check("no planned part shows code (its details are the spec words)", P.code.length === 0 && P.parts > 0, P.code.length ? P.code.slice(0, 3).join(", ") : `${P.parts} parts`);
+  check("each proposal sits outside the real system", P.outside.length === 0, P.outside.join("; "));
+  check("each attachment is an arrow into the real box it will call, marked 'used by'", P.arrows.length + P.used.length === 0,
+        [...P.arrows.map((a) => "no arrow " + a), ...P.used.map((f) => "no marker on " + f)].join("; "));
+  check("the parts that call the real system sit on the side facing it", P.facing.length === 0, P.facing.slice(0, 2).join("; "));
+  check("the banner says not built, with the quoted / assumed / open-question counts", P.banner);
+  check("the switch hides every proposal and its arrows, and brings them back", P.before.boxes > 0 && P.before.edges > 0 && P.hidden.boxes === 0 && P.hidden.edges === 0
+        && P.hidden.used === 0 && JSON.stringify(P.after) === JSON.stringify(P.before), JSON.stringify([P.before, P.hidden, P.after]));
+  await shot("8-proposal");
 }
 
 // 5. Words fit inside their boxes, and arrow labels sit clear of boxes: at the first view, and with every box that
