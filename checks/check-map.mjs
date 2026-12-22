@@ -102,6 +102,98 @@ if (total) {
     return problems;
   });
   check(`all ${total} flows play, and every step shows the line it quotes (planned steps: no code)`, bad.length === 0, bad.slice(0, 4).join("; "));
+
+  // 3b. A real (traced) flow: its why on top and in the Flows list (a quoted one opens its line, an inferred one says
+  //     so and names no source), steps one line until current, details folded behind one press, the verdict badge kept.
+  if (await page.evaluate(() => FLOWS.some((t) => !t.planned))) {
+    const Rl = await page.evaluate(async () => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms)), api = window.__plans, squash = (s) => String(s).replace(/\s+/g, " ").trim();
+      const words = (s) => (String(s || "").match(/\S*[\p{L}\p{N}]\S*/gu) || []).length, fileLine = /[\w.-]+\.\w+:\d+/;
+      const out = { why: [], whyN: 0, quoted: 0, inferred: 0, offMap: [], steps: [], stepN: 0, most: 0, fold: [], badge: [], badgeN: 0, flagged: 0 };
+      const onPage = new Set(Object.entries(await (await fetch("source.json")).json()).filter(([, s]) => s?.t).map(([f]) => f));
+      const real = FLOWS.filter((t) => !t.planned), M = () => document.getElementById("codeM");
+      // the Flows list: each real flow's why under its title, an inferred one tagged
+      document.getElementById("findI").value = ""; document.getElementById("flowsB").click(); await wait(30);
+      const rows = [...document.querySelectorAll("#findR button")];
+      for (const t of real.filter((t) => t.why?.text)) {
+        const row = rows.find((b) => b.querySelector("b")?.textContent === t.title && b.innerText.includes(t.entries[0] || "")), small = row?.querySelector("small.why");
+        if (!small || !small.textContent.includes(t.why.text)) out.why.push(`${t.id}: no why under its title in the Flows list`);
+        else if (!!t.why.inferred !== !!small.querySelector("i.inf")) out.why.push(`${t.id}: the Flows list ${t.why.inferred ? "doesn't say" : "says"} inferred`);
+      }
+      for (const t of real.filter((t) => !t.why?.text)) { const row = rows.find((b) => b.querySelector("b")?.textContent === t.title && b.innerText.includes(t.entries[0] || "")); if (row?.querySelector("small.why")) out.why.push(`${t.id}: has no why, yet the list shows one`); }
+      document.getElementById("flowsB").click(); await wait(20);
+      for (const t of real) {
+        await api.play(t.id, 0); await wait(60);
+        const why = M().querySelector("p.why"), sentence = [...M().querySelectorAll(":scope > p")].find((p) => p.textContent === t.sentence), list = M().querySelector("ol.steps");
+        if (t.why?.text) {
+          out.whyN++;
+          const first = [...M().children].find((e) => !e.classList.contains("w"));
+          if (!why || first !== why || !why.textContent.includes(t.why.text) || (sentence && !(why.compareDocumentPosition(sentence) & Node.DOCUMENT_POSITION_FOLLOWING)) || !(why.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING)) out.why.push(`${t.id}: no why at the top of its panel`);
+          else if (t.why.inferred) {
+            out.inferred++;
+            const tag = why.querySelector(".who.as");
+            if (tag?.textContent !== "inferred" || tag.title !== t.why.inferred) out.why.push(`${t.id}: an inferred why isn't labelled inferred (with what it was worked out from)`);
+            if (why.querySelector("button") || /\bfrom\b\s+\S+:\d+/.test(why.textContent) || why.classList.contains("q")) out.why.push(`${t.id}: an inferred why shows a source`);
+          } else {
+            out.quoted++;
+            const at = t.why.source.lastIndexOf(":"), file = t.why.source.slice(0, at), line = +t.why.source.slice(at + 1), src = why.querySelector("button.src");
+            if (!src || !src.textContent.includes(`${file}:${line}`) || why.querySelector(".who.as")) out.why.push(`${t.id}: a quoted why doesn't show its source`);
+            else {
+              src.click(); await wait(80);
+              const cur = document.querySelector("#codeB div.at"), q = M().querySelector("q.wq");
+              if (!onPage.has(file) && !t.why.near) { out.offMap.push(`${file}:${line}`); if (cur || !/not on the map/.test(document.getElementById("codeN").textContent)) out.why.push(`${t.id}: ${file} isn't on the map, and the page doesn't say so`); }
+              else if (!cur || +cur.querySelector("u")?.textContent !== line || !squash(cur.textContent).includes(squash(t.why.quote))) out.why.push(`${t.id}: pressing its source doesn't put ${file}:${line} in the code pane`);
+              if (!q || squash(q.textContent) !== squash(t.why.quote)) out.why.push(`${t.id}: pressing its source doesn't show the quoted words`);
+            }
+          }
+        } else if (why) out.why.push(`${t.id}: has no why, yet its panel shows one`);
+        // with details folded: a step that is not current is its number, layer and sentence, no file:line
+        for (const i of [...new Set([0, Math.min(1, t.steps.length - 1)])]) {
+          api.go(i); await wait(30);
+          if (api.details()) out.steps.push(`${t.id}: details open before they are pressed`);
+          [...M().querySelectorAll("ol.steps > li")].forEach((li, k) => {
+            if (k === i) { if (!t.steps[k].contract && !li.querySelector("small")?.textContent.includes(`:${t.steps[k].line}`)) out.steps.push(`${t.id} step ${k + 1}: the current step lost its file:line`); return; }
+            // the number and layer label are fixed; what may not grow past the trace's own 22-word sentence is the rest
+            const rest = [...(li.querySelector(":scope > span")?.childNodes || [])].filter((n) => n.nodeName !== "I").map((n) => n.textContent).join(" ");
+            out.stepN++; const n = words(rest); out.most = Math.max(out.most, n);
+            if (n > 22) out.steps.push(`${t.id} step ${k + 1}: ${n} words besides its number and layer while not current`);
+            if (fileLine.test(li.innerText) || li.querySelector("small")) out.steps.push(`${t.id} step ${k + 1}: shows its file:line while not current`);
+          });
+        }
+        // the review badge stays visible with details folded
+        if (t.review) {
+          out.badgeN++; if (t.review.verdict === "flagged") out.flagged++;
+          const b = M().querySelector(`.vb.${t.review.verdict}`), r = b?.getBoundingClientRect();
+          if (!b || !r.width || !r.height || getComputedStyle(b).visibility !== "visible" || (t.review.verdict === "flagged" && !/flagged/i.test(b.textContent))) out.badge.push(`${t.id}: no ${t.review.verdict} badge with details folded`);
+          if (M().querySelector("p.rv")) out.badge.push(`${t.id}: the review note shows with details folded`);
+        }
+      }
+      // "Show details" opens and folds, and stays as set while stepping
+      const t = real.find((x) => x.level === "full" && x.failure && x.steps.length >= 3) || real.find((x) => x.steps.length >= 3);
+      if (!t) out.fold.push("no real flow with three steps");
+      else {
+        const btn = () => M().querySelector("button[data-details]"), shown = () => !!M().querySelector(".det") && /Returns/.test(M().querySelector(".det").innerText);
+        const folded = () => !M().querySelector(".det, .more, p.rv") && ![...M().querySelectorAll(".l")].some((l) => /Returns|Tables|Outside/.test(l.textContent));
+        await api.play(t.id, 1); await wait(80);
+        if (!btn() || !folded() || btn().getAttribute("aria-expanded") !== "false") out.fold.push("the details are open before Show details is pressed");
+        btn()?.click(); await wait(40);
+        if (!shown() || btn()?.getAttribute("aria-expanded") !== "true" || !/Hide details/.test(btn()?.textContent)) out.fold.push("pressing Show details doesn't open them");
+        if (t.failure && !M().querySelector('.det button[data-spot="failure"]')) out.fold.push("the open details don't show the failure");
+        if (t.review?.note && !M().querySelector(".det p.rv")?.textContent.includes(t.review.note)) out.fold.push("the open details don't show the review note");
+        document.querySelector('#codeN button[data-nav="1"]')?.click(); await wait(40); if (!shown()) out.fold.push("the details fold again after Next");
+        document.querySelector('#codeN button[data-nav="-1"]')?.click(); await wait(40); if (!shown()) out.fold.push("the details fold again after Back");
+        btn()?.click(); await wait(40); if (!folded()) out.fold.push("pressing it again doesn't fold them");
+        api.go(2); await wait(40); if (!folded()) out.fold.push("the details open again by itself after a step");
+      }
+      document.getElementById("codeX").click();
+      return out;
+    });
+    if (Rl.whyN) check(`every real flow with a why shows it at the top and in the Flows list; quoted ones open their line, inferred ones say so (${Rl.quoted} quoted, ${Rl.inferred} inferred${Rl.offMap.length ? `; ${Rl.offMap.length} sources not on the map, quote only: ${Rl.offMap.join(", ")}` : ""})`, Rl.why.length === 0, Rl.why.slice(0, 3).join("; "));
+    else check("a real flow with no why shows none (no flow here carries one)", Rl.why.length === 0, Rl.why.slice(0, 3).join("; "));
+    check(`details folded: a step that is not current is its number, layer and sentence: at most 22 words besides number and layer, no file:line (${Rl.stepN} steps, most ${Rl.most} words)`, Rl.steps.length === 0 && Rl.stepN > 0, Rl.steps.slice(0, 3).join("; "));
+    check("Show details opens and folds a real flow's details, and stays as set while stepping", Rl.fold.length === 0, Rl.fold.join("; "));
+    check(`the review badge stays visible with details folded (${Rl.badgeN} reviewed, ${Rl.flagged} flagged)`, Rl.badge.length === 0, Rl.badge.slice(0, 3).join("; "));
+  }
 }
 
 // 4. The time-lapse, when the file has one.

@@ -245,3 +245,20 @@
 #codeM .pic .pg{position:absolute;top:0;bottom:0;background:color-mix(in srgb,#e8a13a 70%,transparent)}
 #codeM .pic .pt{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--ink)}
 .n[data-flow][data-used]::before{display:none}
+/* a real (traced) flow: its why on top, a review badge that never folds, one line per step, details on press */
+#codeM .vb{display:inline-block;margin-right:8px;padding:1px 7px;border-radius:999px;border:1px solid currentColor;font:700 10px/1.5 Inter,sans-serif;letter-spacing:.04em;text-transform:uppercase;vertical-align:1px;cursor:help}
+#codeM .vb.ok{color:#2e9e5b}
+#codeM .vb.fixed{color:var(--acc)}
+#codeM .vb.flagged{color:#fff;background:#d08700;border-color:#d08700}
+#codeM p.why.q{border-left:3px solid var(--acc);padding-left:9px}
+#codeM p.why.inf{border-left:3px dashed color-mix(in srgb,var(--ink) 40%,transparent);padding-left:9px;font-weight:500;font-style:italic}
+#codeM p.why.inf .who.as{font-style:normal}
+#codeM p.why button.src{margin-left:8px;padding:1px 7px;border-radius:999px;border-color:var(--acc);color:var(--acc);font:600 11px/1.5 ui-monospace,Menlo,monospace;vertical-align:1px;white-space:nowrap}
+#codeM q.wq{display:block;margin:0 0 8px 12px;padding-left:10px;border-left:3px solid color-mix(in srgb,var(--acc) 50%,transparent);font-style:italic;font-size:12.5px;color:var(--ink)}
+#codeM q.wq::before,#codeM q.wq::after{content:none}
+#codeM button.fold.dets{display:block;margin:4px 0 2px;padding:4px 10px;font:600 12px Inter,sans-serif;border-color:var(--acc);color:var(--acc)}
+#codeM button.fold.dets[aria-expanded="true"]{background:color-mix(in srgb,var(--acc) 12%,var(--card))}
+#codeM .det{margin-top:6px}
+#findR button small.why{white-space:normal;color:var(--ink);font-size:12.5px;margin:3px 0 1px;padding-left:7px;border-left:2px solid var(--acc)}
+#findR button small.why.inf{font-style:italic;border-left-style:dashed;border-left-color:color-mix(in srgb,var(--ink) 40%,transparent)}
+#findR button small.why i.inf{font-style:normal;padding:0 6px;border-radius:999px;border:1px dashed color-mix(in srgb,var(--ink) 40%,transparent);font-size:10.5px;text-transform:uppercase;letter-spacing:.04em}

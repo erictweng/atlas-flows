@@ -231,6 +231,6 @@ function markPlanned() {
 }
 // For checks/check-map.mjs (the add-ons live inside the viewer's script scope, not on window).
 window.__plans = { D, viewCode: (id) => viewCode(id), proposalOf, rep: (id) => rep(id), play: (id, at) => playFlow(TRACES.find((t) => t.id === id), at || 0),
-  go: (i) => goStep(i), flow: () => flow, box: (step) => stepBox(step), overview: showOverview, rich: (t) => isRich(t || flow), dataOpen: () => dataOpen };
+  go: (i) => goStep(i), flow: () => flow, box: (step) => stepBox(step), overview: showOverview, rich: (t) => isRich(t || flow), dataOpen: () => dataOpen, details: () => detailsOpen };
 // First view: the overview, with the whole map moved into the space it leaves free.
 if (PLANS.length) { showOverview(); setTimeout(() => { if (!flow && document.getElementById("overview")) { dockOverview(); reveal(topBoxes(), null); } }, 900); }

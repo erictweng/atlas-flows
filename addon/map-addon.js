@@ -92,7 +92,9 @@ const marked = (text, query) => {
 };
 const snippet = (line, query) => { const t = line.trim(), at = t.toLowerCase().indexOf(query), from = Math.max(0, at - 40); return (from ? "…" : "") + t.slice(from, from + 110); };
 const row = (html, action) => { results.push(action); return `<button type="button" role="option" data-i="${results.length - 1}">${html}</button>`; };
-const flowRow = (t, query) => row(`<b>${marked(t.title, query)}</b>${t.planned ? '<i class="plan">Planned</i>' : ""}${t.level === "full" && !t.planned ? '<i class="full">Full trace</i>' : ""}${t.review?.verdict === "flagged" ? ' <i class="flag">Flagged</i>' : ""}<small class="mono">${esc(t.entries.join("  +  "))}</small><small>${esc(t.sentence)}</small>`, { flow: t.id });
+// A real flow's why, under its title: an inferred one says so, so it never passes for one the repo states.
+const whyRow = (t) => (!t.planned && t.why?.text ? `<small class="why${t.why.inferred ? " inf" : ""}">${esc(t.why.text)}${t.why.inferred ? ' <i class="inf">inferred</i>' : ""}</small>` : "");
+const flowRow = (t, query) => row(`<b>${marked(t.title, query)}</b>${t.planned ? '<i class="plan">Planned</i>' : ""}${t.level === "full" && !t.planned ? '<i class="full">Full trace</i>' : ""}${t.review?.verdict === "flagged" ? ' <i class="flag">Flagged</i>' : ""}${whyRow(t)}<small class="mono">${esc(t.entries.join("  +  "))}</small><small>${esc(t.sentence)}</small>`, { flow: t.id });
 
 function showResults() {
   const text = findIn.value, query = text.trim().toLowerCase(), r = runSearch(text);
@@ -211,10 +213,32 @@ function showInfo(id, line, query) {
 
 // Play one flow: number its boxes on the map, list its steps, show the code of the current step.
 async function playFlow(trace, at = 0) {
-  flow = trace; flowAt = at; found = new Set(flowBoxes(trace)); dataOpen = false;
+  flow = trace; flowAt = at; found = new Set(flowBoxes(trace)); dataOpen = false; detailsOpen = false; whyShown = false;
   await loadSource(); showFlow();
   await reveal([...found], null);
   flash("The numbers on the map are the steps, start to end. Press Next or the right arrow to walk through. Esc closes the flow.");
+}
+// A real flow's why: the purpose in one line. Quoted from the repo: a "from file:line" control shows the words and
+// opens that line. Worked out by the tracer: a dashed "inferred" tag, never a source, so it can't pass for a quote.
+const VERDICT = { ok: "Checked", fixed: "Fixed", flagged: "Flagged" };
+let detailsOpen = false, whyShown = false;
+const whySpot = (why) => { const s = String(why?.source || ""), at = s.lastIndexOf(":"); return at > 0 ? { file: s.slice(0, at), line: +s.slice(at + 1) } : null; };
+function whyLine(t) {
+  const w = t.why; if (t.planned || !w?.text) return "";
+  const spot = !w.inferred && whySpot(w);
+  if (!spot) return `<p class="why inf">${esc(w.text)}<span class="who as" title="${esc(w.inferred || "")}">inferred</span></p>`;
+  return `<p class="why q">${esc(w.text)}<button type="button" class="src" data-why="1" title="${esc(w.quote || "")}">from ${esc(spot.file)}:${spot.line}</button></p>`
+    + (whyShown ? `<q class="wq">${esc(w.quote || "")}</q>` : "");
+}
+// Pressing the source: its quoted words under the why line, and its line in the code pane. A file the map doesn't
+// carry (a doc such as SKILL.md) shows the lines saved with the why (`near`) if any, else the quote alone.
+function showWhy() {
+  const spot = whySpot(flow?.why); if (!spot) return;
+  whyShown = true;
+  if (!codeM.querySelector("q.wq")) codeM.querySelector("p.why")?.insertAdjacentHTML("afterend", `<q class="wq">${esc(flow.why.quote || "")}</q>`);
+  codeAt({ ...spot, near: flow.why.near });
+  const shown = !!codeB.querySelector("div.at");
+  codeN.querySelector("span").innerHTML = `Why: <code>${esc(shortPath(spot.file))}:${spot.line}</code>${shown ? "" : " · not on the map, so its code isn't here"}`;
 }
 function showFlow() {
   const t = flow, step = t.steps[flowAt];
@@ -226,25 +250,34 @@ function showFlow() {
       + (sample?.name ? `<p class="smp">Sample: ${esc(sample.name)}.${sample.note ? ` ${esc(sample.note)}` : ""}</p>` : "")
     : t.planned
     ? `<p class="w">Planned flow · proposal ${esc(t.proposal)} · not built${t.entries.some((e) => !e.startsWith("planned:")) ? ` · uses <span class="mono">${esc(t.entries.join("  +  "))}</span>` : ""}</p><p>${esc(t.sentence)}</p>`
-    : `<p class="w mono">${esc(t.entries.join("  +  "))}${t.level === "full" ? " · full trace" : ""}</p><p>${esc(t.sentence)}</p>`;
-  if (t.review) html += `<p class="rv ${esc(t.review.verdict)}"><b>${REVIEWED[t.review.verdict] || "Reviewed"}</b>${t.review.note ? `: ${esc(t.review.note)}` : ""}</p>`;
-  // a plan that carries meaning: a step that is not current is its number, layer and sentence, nothing more
-  html += `<ol class="steps${rich ? " rich" : ""}">${t.steps.map((s, i) => `<li data-step="${i}"${i === flowAt ? ' class="cur"' : ""}><b>${i + 1}</b><span><i>${LAYER[s.layer] || esc(s.layer)}</i>${esc(s.does)}${rich ? "" : `<small>${stepWhere(s)}${stepBox(s) ? "" : " · not a box on the map"}</small>`}${stepData(s, i === flowAt)}</span></li>`).join("")}</ol>`;
+    : `<p class="w mono">${t.review ? `<span class="vb ${esc(t.review.verdict)}" title="${esc(REVIEWED[t.review.verdict] || "Reviewed")}">${VERDICT[t.review.verdict] || "Reviewed"}</span>` : ""}${esc(t.entries.join("  +  "))}${t.level === "full" ? " · full trace" : ""}</p>${whyLine(t)}<p>${esc(t.sentence)}</p>`;
+  // a real flow keeps its review note with the other details (its verdict badge stays in the line above)
+  const real = !t.planned, review = t.review ? `<p class="rv ${esc(t.review.verdict)}"><b>${REVIEWED[t.review.verdict] || "Reviewed"}</b>${t.review.note ? `: ${esc(t.review.note)}` : ""}</p>` : "";
+  if (!real) html += review;
+  // a step that is not current is its number, layer and sentence, nothing more (a real flow: the file:line and
+  // the like show on the current step only)
+  html += `<ol class="steps${rich ? " rich" : ""}">${t.steps.map((s, i) => `<li data-step="${i}"${i === flowAt ? ' class="cur"' : ""}><b>${i + 1}</b><span><i>${LAYER[s.layer] || esc(s.layer)}</i>${esc(s.does)}${rich || (real && i !== flowAt) ? "" : `<small>${stepWhere(s)}${stepBox(s) ? "" : " · not a box on the map"}</small>`}${stepData(s, i === flowAt)}</span></li>`).join("")}</ol>`;
+  let ends = "";
   const tables = (t.ends.tables || []).map((x) => (N.has("t:" + x.name) ? `<button type="button" data-go="t:${esc(x.name)}">${esc(x.name)} · ${esc(x.how)}</button>` : `<span>${esc(x.name)} · ${esc(x.how)}</span>`)).join("");
-  if (tables) html += `<div class="c"><span class="l">Tables</span>${tables}</div>`;
-  for (const o of t.ends.outside || []) html += `<div class="c"><span class="l">Outside</span><span class="t"><b>${esc(o.name)}</b>: ${esc(o.how || "")}</span></div>`;
-  if (!rich || dataOpen) html += `<div class="c"><span class="l">Returns</span><span class="t">${esc(t.ends.returns)}</span></div>`;
+  if (tables) ends += `<div class="c"><span class="l">Tables</span>${tables}</div>`;
+  for (const o of t.ends.outside || []) ends += `<div class="c"><span class="l">Outside</span><span class="t"><b>${esc(o.name)}</b>: ${esc(o.how || "")}</span></div>`;
+  if (!rich || dataOpen) ends += `<div class="c"><span class="l">Returns</span><span class="t">${esc(t.ends.returns)}</span></div>`;
   if (t.level === "full" && t.failure) {
-    html += `<div class="more"><p><span class="l">Follows</span>${esc(t.data || "")}</p>`;
-    html += `<p><span class="l">The test says</span>${esc(t.contract?.says || "")}${t.contract?.file ? ` <code>${esc(shortPath(t.contract.file))}:${t.contract.line}</code>` : ""}</p>`;
-    html += `<p><span class="l">If it goes wrong</span><b>${esc(t.failure.question)}</b> ${esc(t.failure.answer)} <button type="button" class="ref" data-spot="failure">${esc(shortPath(t.failure.file))}, line ${t.failure.line}</button></p>`;
-    if (t.skipped?.length) html += `<p><span class="l">Walked past</span>${t.skipped.map(esc).join("; ")}</p>`;
-    html += `</div>`;
+    ends += `<div class="more"><p><span class="l">Follows</span>${esc(t.data || "")}</p>`;
+    ends += `<p><span class="l">The test says</span>${esc(t.contract?.says || "")}${t.contract?.file ? ` <code>${esc(shortPath(t.contract.file))}:${t.contract.line}</code>` : ""}</p>`;
+    ends += `<p><span class="l">If it goes wrong</span><b>${esc(t.failure.question)}</b> ${esc(t.failure.answer)} <button type="button" class="ref" data-spot="failure">${esc(shortPath(t.failure.file))}, line ${t.failure.line}</button></p>`;
+    if (t.skipped?.length) ends += `<p><span class="l">Walked past</span>${t.skipped.map(esc).join("; ")}</p>`;
+    ends += `</div>`;
   }
+  // a real flow: ends, tables, services, the review note, the test and the failure fold behind one "Show details",
+  // which stays as set while the reader steps
+  html += real ? `<button type="button" class="fold dets" data-details="1" aria-expanded="${detailsOpen}">${detailsOpen ? "Hide details" : "Show details"}</button>`
+    + (detailsOpen ? `<div class="det">${review}${ends}</div>` : "") : ends;
   codeM.innerHTML = html;
   codeN.innerHTML = `<button type="button" data-nav="-1"${flowAt ? "" : " disabled"}>← Back</button><span>Step ${flowAt + 1} of ${t.steps.length} · ${step.planned ? "planned: no code yet" : step.contract ? "from the API's contract" : `<code>${esc(shortPath(step.file))}:${step.line}</code>`}</span><button type="button" data-whole="1">Whole flow</button><button type="button" data-nav="1"${flowAt < t.steps.length - 1 ? "" : " disabled"}>Next →</button>`;
   codeAt(step);
-  const current = codeM.querySelector("li.cur"); if (current) codeM.scrollTop = Math.max(0, current.offsetTop - codeM.offsetTop - 60);
+  const current = codeM.querySelector("li.cur");
+  if (current) { const top = current.offsetTop - codeM.offsetTop; codeM.scrollTop = !t.planned && top + current.offsetHeight + 8 <= codeM.clientHeight ? 0 : Math.max(0, top - 60); } // a real flow keeps its why in view while the step fits below it
 }
 // Bring the current step's box to the middle of the free part of the screen, close enough to read.
 // The whole flow stays in view when it is still readable at that size; else this step with the one before it,
@@ -270,6 +303,8 @@ codeN.addEventListener("click", (ev) => {
 });
 codeM.addEventListener("click", async (ev) => {
   if (ev.target.closest("button[data-fold]")) { dataOpen = !dataOpen; showFlow(); return; } // "Show data": stays as set while the reader steps
+  if (ev.target.closest("button[data-details]")) { detailsOpen = !detailsOpen; const top = codeM.scrollTop; showFlow(); codeM.scrollTop = detailsOpen ? codeM.scrollHeight : top; return; } // "Show details": the same
+  if (ev.target.closest("button[data-why]")) { showWhy(); return; }
   const stepEl = ev.target.closest("li[data-step]"); if (stepEl) { if (ev.target.closest(".dat") && +stepEl.dataset.step === flowAt) return; goStep(+stepEl.dataset.step); return; }
   const el = ev.target.closest("button"); if (!el) return;
   if (el.dataset.play) { playFlow(TRACES.find((t) => t.id === el.dataset.play)); return; }
