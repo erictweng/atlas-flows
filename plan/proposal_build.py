@@ -106,7 +106,7 @@ def add_to_model(model: dict, proposal: dict) -> dict:
     return model
 
 
-DATA_KEYS = ("in", "out", "uses", "changes", "store")
+DATA_KEYS = ("in", "out", "uses", "changes", "store", "example", "picture")
 
 
 def planned_traces(proposal: dict) -> list[dict]:
@@ -127,7 +127,7 @@ def planned_traces(proposal: dict) -> list[dict]:
         traces.append({
             "id": f"{name}--{flow['id']}", "title": flow["title"], "level": flow.get("level", "short"), "planned": True,
             "proposal": name, "entries": crossed or [f"planned: {name}"], "sentence": sentence, "steps": steps,
-            "area": f"Proposal: {name}", "source": flow.get("source"), "quote": flow.get("quote"), "assumed": flow.get("assumed"),
+            "area": f"Proposal: {name}", "why": flow.get("why"), "source": flow.get("source"), "quote": flow.get("quote"), "assumed": flow.get("assumed"),
             "ends": {"tables": [], "outside": [], "returns": ("Writes " + ", ".join(flow["writes"])) if flow.get("writes")
                      else ("Reads " + ", ".join(flow["reads"])) if flow.get("reads") else "Nothing stored."},
         })
@@ -142,14 +142,14 @@ def summary(proposal: dict, stats: dict) -> dict:
         "spec": proposal.get("spec", []), "system": system_id(name), "quoted": stats["quoted"], "assumed": stats["assumed"],
         "questions": [{k: q.get(k) for k in ("id", "q", "why", "answer")} for q in proposal.get("questions", [])],
         "not_drawn": proposal.get("not_drawn", []),
-        "overview": proposal.get("overview") or {}, "unused": proposal.get("unused", []),
+        "overview": proposal.get("overview") or {}, "unused": proposal.get("unused", []), "sample": proposal.get("sample"),
         "types": [{k: t.get(k) for k in ("name", "origin", "summary", "fields", "source", "quote", "assumed")} for t in proposal.get("types", [])],
         "state": [{**{k: s.get(k) for k in ("name", "type", "initial", "derived", "from", "source", "quote", "assumed")}, "box": box_id(name, s["part"])}
                   for s in proposal.get("state", [])],
         "stores": {store_id(name, s["id"]): {"name": s["name"], "kind": STORE_KINDS.get(s["kind"], s["kind"]), "holds": s["holds"],
                                               "file": s["real"]["file"], "line": s["real"]["line"]} for s in proposal.get("stores", [])},
         "contract_only": not proposal.get("stores"),
-        "flows": [{"id": f"{name}--{f['id']}", "title": f["title"], "n": f.get("spec_flow")} for f in proposal.get("flows", [])],
+        "flows": [{"id": f"{name}--{f['id']}", "title": f["title"], "n": f.get("spec_flow"), "why": (f.get("why") or {}).get("text")} for f in proposal.get("flows", [])],
         "parts": {box_id(name, p["id"]): {k: p.get(k) for k in ("name", "kind", "summary", "files", "source", "quote", "assumed")}
                   for p in proposal["parts"]},
         "attachments": [{"from": box_id(name, a["from"]), "file": a["to"]["file"], "line": a["to"]["line"],
