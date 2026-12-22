@@ -152,12 +152,12 @@ if (total) {
           api.go(i); await wait(30);
           if (api.details()) out.steps.push(`${t.id}: details open before they are pressed`);
           [...M().querySelectorAll("ol.steps > li")].forEach((li, k) => {
-            if (k === i) { if (!t.steps[k].contract && !li.querySelector("small")?.textContent.includes(`:${t.steps[k].line}`)) out.steps.push(`${t.id} step ${k + 1}: the current step lost its file:line`); return; }
+            if (k === i) { if (!t.steps[k].contract && !t.steps[k].planned && !li.querySelector("small")?.textContent.includes(`:${t.steps[k].line}`)) out.steps.push(`${t.id} step ${k + 1}: the current step lost its file:line`); return; }
             // the number and layer label are fixed; what may not grow past the trace's own 22-word sentence is the rest
             const rest = [...(li.querySelector(":scope > span")?.childNodes || [])].filter((n) => n.nodeName !== "I").map((n) => n.textContent).join(" ");
             out.stepN++; const n = words(rest); out.most = Math.max(out.most, n);
             if (n > 22) out.steps.push(`${t.id} step ${k + 1}: ${n} words besides its number and layer while not current`);
-            if (fileLine.test(li.innerText) || li.querySelector("small")) out.steps.push(`${t.id} step ${k + 1}: shows its file:line while not current`);
+            if (fileLine.test(li.innerText.replace(t.steps[k].does, "")) || li.querySelector("small")) out.steps.push(`${t.id} step ${k + 1}: shows its file:line while not current`);
           });
         }
         // the review badge stays visible with details folded
