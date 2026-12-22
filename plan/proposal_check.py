@@ -1,8 +1,9 @@
 """Check a proposal (a planned module, not built yet) before it is drawn onto a real code map.
 
-A proposal is one JSON file written from a spec. Every planned element quotes the spec line it comes from
-(or says why it is assumed), and every point where it touches the real system names a real file:line that
-this script reads. Nothing here runs the code.
+A proposal is one JSON file written from a spec. It holds no code: planned parts are boxes with a name, a job
+and the spec words they come from, and planned flow steps are plain sentences. Every planned element quotes
+the spec line it comes from (or says why it is assumed), and every point where it touches the real system
+names a real file:line that this script reads. Nothing here runs the code.
 
     python plan/proposal_check.py --proposal <proposal.json> --host <real repo> --entries <entries.json> \\
         --spec-root <folder the spec paths start from> [--json]
@@ -13,13 +14,14 @@ The shape (keys not listed are ignored):
 
   name, title, status ("draft" | "ready"), branch (null until there is one)
   spec: ["mock-a/SPEC.md"]                                  paths under --spec-root
-  parts: [{id, name, kind, files: [...], summary, GROUND}]  kind: screen | client | service | store | test
-  attachments: [{id, from: <part id>, route: "PATCH /x/{id}", call: "<the planned call, as code>",
+  parts: [{id, name, kind, summary, files?: [...], GROUND}]  kind: screen | client | service | store | test
+                                                           files: the names the spec gives, shown as text only
+  attachments: [{id, from: <part id>, route: "PATCH /x/{id}" (method + path as the spec writes them),
                  to: {file, line, text}, label, GROUND}]
   host_data: [{name: "Equipment.promised_delivery", file, line, text}]   what the host already holds
   flows: [{id, title, spec_flow: <number in the spec's Core flows>, level: full | short, reads: [...],
            writes: [...], GROUND, steps: [STEP, ...]}]
-    STEP, planned: {part, file, layer, does, GROUND}
+    STEP, planned: {part, layer, does, GROUND}                 a sentence, no code
     STEP, real:    {real: {file, line, text}, layer, does, attachment?}
   not_drawn: [{spec_flow, why}]                             spec flows deliberately left off the map
   questions: [{id, q, why, answer?}]                        open points, asked in one numbered message
@@ -128,9 +130,8 @@ def check_shape(p: Proposal) -> list[str]:
     for part in p.parts.values():
         if part.get("kind") not in PART_KINDS:
             problems.append(f"part {part.get('id')}: kind must be one of {sorted(PART_KINDS)}")
-        if not part.get("files"):
-            problems.append(f"part {part.get('id')}: names the files it will be (the spec's Files section)")
-    owner = {f: pid for pid, part in p.parts.items() for f in part.get("files", [])}
+        if not part.get("summary"):
+            problems.append(f"part {part.get('id')}: says in a few words what it does (summary)")
     for f in {f for part in p.parts.values() for f in part.get("files", [])}:
         if sum(f in part.get("files", []) for part in p.parts.values()) > 1:
             problems.append(f"file {f} is in more than one part")
@@ -148,12 +149,12 @@ def check_shape(p: Proposal) -> list[str]:
             if not step.get("does") or len(str(step["does"]).split()) > 22:
                 problems.append(f"{where}: `does` is one plain sentence of at most 22 words")
             if ("part" in step) == ("real" in step):
-                problems.append(f"{where}: a step is either planned (part + file) or real (real: file, line, text)")
+                problems.append(f"{where}: a step is either planned (part + sentence) or real (real: file, line, text)")
             elif "part" in step:
                 if step["part"] not in p.parts:
                     problems.append(f"{where}: part {step['part']!r} is not a part")
-                elif owner.get(step.get("file")) != step["part"]:
-                    problems.append(f"{where}: file {step.get('file')!r} is not one of part {step['part']}'s files")
+                if "file" in step or "line" in step or "text" in step:
+                    problems.append(f"{where}: a planned step has no code: give the part and a sentence, not a file or line")
             if step.get("attachment") and step["attachment"] not in p.attachments:
                 problems.append(f"{where}: attachment {step['attachment']!r} is not an attachment")
         if not flow.get("steps"):
@@ -177,8 +178,9 @@ def check_grounded(p: Proposal) -> list[str]:
 
 
 def check_real(p: Proposal) -> list[str]:
-    """Every point on the real system is a real line, and each route attachment is a real entry point whose
-    planned call, written as code, reaches that route by the same matching the code map uses."""
+    """Every point on the real system is a real line, and each route attachment names a real entry point:
+    its method + path (as the spec writes it, parameter names may differ) matches exactly one host route by the
+    same matching the code map uses for callers, and it lands on that route."""
     problems = []
     for att in p.attachments.values():
         aid = att.get("id")
@@ -186,20 +188,19 @@ def check_real(p: Proposal) -> list[str]:
         route = att.get("route")
         if not route:
             continue
-        entry = p.entries.get(route)
-        if not entry:
-            problems.append(f"attachment {aid}: {route!r} is not an entry point of the host (copy ids from entries.json)")
+        reached = sorted(route_matches(route, list(p.entries.values())))
+        if len(reached) != 1:
+            problems.append(f"attachment {aid}: {route!r} matches " + (f"{len(reached)} host routes {reached}" if reached else "no host route")
+                            + " (method + path, e.g. PATCH /equipment/{tag})")
             continue
+        entry = p.entries[reached[0]]
+        att["host_route"] = entry["id"]
         to = att.get("to") or {}
         # the attachment lands on the route itself: its decorator lines or its body, up to the next entry point
         after = sorted(e["line"] for e in p.entries.values() if e["file"] == entry["file"] and e["line"] > entry["line"])
         last = after[0] - 2 if after else 10**9
         if to.get("file") != entry["file"] or not isinstance(to.get("line"), int) or not entry["line"] - 3 <= to["line"] <= last:
             problems.append(f"attachment {aid}: to {to.get('file')}:{to.get('line')} is not {route}, which is {entry['file']}:{entry['line']}")
-        if not att.get("call"):
-            problems.append(f"attachment {aid}: 'call' is the planned call as code, e.g. fetch(`${{BASE}}/x`, {{ method: \"PATCH\" }})")
-        elif route not in calls_reached(att["call"], list(p.entries.values())):
-            problems.append(f"attachment {aid}: its call {att['call']!r} doesn't reach {route} (check the path and the method)")
     for flow in p.flows:
         for n, step in enumerate(flow.get("steps", []), 1):
             if "real" in step:
@@ -207,6 +208,17 @@ def check_real(p: Proposal) -> list[str]:
     for item in p.d.get("host_data", []):
         problems += p.real(f"host_data {item.get('name')}", item)
     return problems
+
+
+def route_matches(route: str, entries: list[dict]) -> set[str]:
+    """Which host routes a call to `METHOD /path/{param}` reaches, judged by list_entries.py's own caller matching
+    (the line is made up here, inside this check, and never stored or shown)."""
+    method, _, path = str(route).partition(" ")
+    if not path.startswith("/"):
+        return set()
+    template = re.sub(r"\{[^}]*\}", lambda m: "${" + m.group(0)[1:-1] + "}", path)
+    call = f"fetch(`${{BASE}}{template}`" + ("" if method.upper() == "GET" else f', {{ method: "{method.upper()}" }}') + ")"
+    return calls_reached(call, [e for e in entries if e.get("kind") == "route"])
 
 
 def calls_reached(call: str, entries: list[dict]) -> set[str]:
