@@ -49,6 +49,8 @@ class TimelineTest(unittest.TestCase):
         # One commit: x.ts moves onto the map, c.ts moves to api/ and a new, different web/c.ts takes its place.
         self.git("mv", "x.ts", "web/x.ts")
         self.git("mv", "web/c.ts", "api/c.ts")
+        self.git("config", "user.name", "T. Ester")
+        self.git("config", "user.email", "T@Example.com")
         self.commit({"web/c.ts": "// The new C, nothing like the old one.\nexport function a() {\n  return 3;\n}\nexport const z = 0;\n"},
                     "Shuffle files")
         (self.repo / ".atlas").mkdir()
@@ -116,6 +118,16 @@ class TimelineTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as stop:
             timeline.build(data, log, {})
         self.assertIn("missing ['api/e.py']", str(stop.exception))
+
+    def test_one_name_per_person(self):
+        sys.path.insert(0, str(SCRIPTS))
+        import timeline  # noqa: E402
+
+        self.assertEqual(timeline.person("122854008+ErictWeng@users.noreply.github.com"), "github:erictweng")
+        self.assertEqual(timeline.person("erictweng@users.noreply.github.com"), "github:erictweng")
+        self.assertEqual(timeline.person(" A@Example.com"), "a@example.com")
+        # The fixture's last commit is by "Tester" under a second spelling of the same address.
+        self.assertEqual({f["author"] for f in self.frames}, {"T. Ester"})
 
     def test_summary_line(self):
         self.assertIn("8 frames, 0 -> 5 files in 2 boxes, 1 boxes emptied on the way, 2 frames change nothing", self.out)

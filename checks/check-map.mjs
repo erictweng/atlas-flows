@@ -88,6 +88,8 @@ if (await page.evaluate(() => !!window.__timelapse)) {
   const sizes = () => T(() => { document.getAnimations().forEach((a) => a.finish()); return [...document.querySelectorAll(".n")].map((e) => `${e.dataset.id}:${e.style.left},${e.style.top},${e.style.width},${e.style.height}`).sort().join("|"); });
   const sizesIn = await sizes();
   await page.locator("#tlB").click(); await page.waitForTimeout(1500);
+  const intro = await T(() => document.getElementById("tlxCard").classList.contains("on") && document.getElementById("tlxCard").textContent);
+  check("entering shows the opening card", !!intro && intro.includes("merged PRs"), String(intro).slice(0, 80));
   const boxes = await T(() => document.querySelectorAll(".n").length);
   const first = await T(() => window.__timelapse.state());
   await shot("4-timelapse-start");
@@ -125,10 +127,23 @@ if (await page.evaluate(() => !!window.__timelapse)) {
     for (let k = 0; k < 80; k++) { await new Promise((r) => setTimeout(r, 50)); if (document.querySelector(".n[data-flow]")) { t.pause(); return document.getElementById("tlxT").textContent; } }
     t.pause(); return "";
   });
-  if (cameo !== "no flow to play") check("playing reaches a flow and plays it on the map", cameo.startsWith("Now possible:"), cameo);
-  const opened = await T(async () => { const t = window.__timelapse; t.seek(40); document.getElementById("tlxO").click();
-    await new Promise((r) => setTimeout(r, 1500)); return document.body.classList.contains("hist") && !document.body.classList.contains("tlx"); });
-  check("Open commit shows that commit in the commit timeline", opened);
+  if (cameo !== "no flow to play") check("playing reaches a flow and plays it on the map", cameo.endsWith("works end to end"), cameo);
+  // What a step looks like: recent work is labelled, new arrows draw in, the search and zoom bars are out of the way.
+  const look = await T(() => { const t = window.__timelapse;
+    let i = 1; for (; i < t.steps; i++) { t.seek(i - 1); t.seekAnimated(i); if (document.querySelector("path.tl-draw")) break; }
+    const r = { labels: [...document.querySelectorAll(".n[data-tl-delta]")].map((e) => e.dataset.tlDelta), drawing: document.querySelectorAll("path.tl-draw").length,
+      glow: document.querySelectorAll(".n.tl-recent").length, chrome: ["find", "ui"].map((id) => getComputedStyle(document.getElementById(id)).display) };
+    document.getAnimations().forEach((a) => a.finish()); return r; });
+  check("a step labels what changed and lights it up", look.labels.some((l) => /^(NEW|\+)/.test(l)) && look.glow > 0, `${look.glow} lit, e.g. ${look.labels.slice(0, 2).join(", ")}`);
+  check("new arrows draw in", look.drawing > 0, `${look.drawing} drawing`);
+  check("the search and zoom bars hide during the time-lapse", look.chrome.every((d) => d === "none"), look.chrome.join(","));
+  const opened = await T(async () => { const t = window.__timelapse, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const i = TIMELINE.frames.findIndex((f, k) => k > 3 && Object.keys(f.changed).length); t.seek(i);
+    document.getElementById("tlxO").click(); await wait(400);
+    const panel = document.getElementById("tlxD"), rows = panel.querySelectorAll("li button").length, shown = getComputedStyle(panel).visibility === "visible";
+    panel.querySelector("button.tl").click(); await wait(1500);
+    return { rows, shown, hist: document.body.classList.contains("hist") && !document.body.classList.contains("tlx") }; });
+  check("Changes lists the PR's files, and opens it in the commit timeline", opened.shown && opened.rows > 0 && opened.hist, JSON.stringify(opened));
   await page.keyboard.press("Escape"); await page.waitForTimeout(400);
   await page.locator("#tlB").click(); await page.waitForTimeout(1200);
   await page.keyboard.press("Escape"); await page.waitForTimeout(1200);

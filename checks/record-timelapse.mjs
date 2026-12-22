@@ -47,39 +47,39 @@ async function frame(target, ease = 0.18) {
   await write(await page.screenshot({ type: "png" }));
   frames++;
 }
-const hold = async (n, target) => { for (let k = 0; k < n; k++) await frame(target); };
+const hold = async (n, target) => { for (let k = 0; k < n; k++) await frame(target, 0.2); };
 
 const per = Math.max(2, Math.round((seconds * fps) / steps));
-// Where the camera should be at each step: around everything shown over the next few steps, so it pulls
-// back before new boxes arrive instead of chasing them.
-const shown = [];
-for (let i = 0; i < steps; i++) shown.push(await page.evaluate((i) => { window.__timelapse.seek(i); return window.__timelapse.frame(); }, i));
-const union = (rs) => { const x = Math.min(...rs.map((r) => r.x)), y = Math.min(...rs.map((r) => r.y));
-  return { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) - x, h: Math.max(...rs.map((r) => r.y + r.h)) - y }; };
-const ahead = shown.map((_, i) => union(shown.slice(i, i + 10)));
-await page.evaluate(() => window.__timelapse.seek(0));
-await page.evaluate((t) => window.__timelapse.camera(t, 1), ahead[0]);
-await hold(fps * 2, ahead[0]);
+const tl = (fn, arg) => page.evaluate(fn, arg);
+// Opening card over the first frame, then commits; the camera eases toward the player's own focus for each
+// step (the boxes that changed lately, with an overview every 25 steps); flows zoom in and out; closing card.
+await tl(() => { window.__timelapse.seek(0); window.__timelapse.camera(window.__timelapse.frame(), 1); window.__timelapse.card("intro"); });
+await hold(Math.round(fps * 2.5), await tl(() => window.__timelapse.frame()));
+await tl(() => window.__timelapse.card(null));
 for (let i = 1; i < steps; i++) {
-  await page.evaluate((i) => window.__timelapse.seekAnimated(i), i);
-  const n = (await page.evaluate((i) => window.__timelapse.changed(i), i)) ? per : Math.max(1, Math.round(per / 3));
-  for (let k = 0; k < n; k++) await frame(ahead[i], 0.12);
-  if (flows) for (const id of await page.evaluate((i) => window.__timelapse.born(i), i)) {
-    const box = await page.evaluate((id) => window.__timelapse.cameoFrame(id), id);
-    const count = await page.evaluate((id) => window.__timelapse.cameoSteps(id), id);
-    await page.evaluate((id) => window.__timelapse.cameoStep(id, 0), id);
-    for (let r = 0; r < Math.round(fps * 0.5); r++) await frame(box, 0.2);   // fly in
+  await tl((i) => window.__timelapse.seekAnimated(i), i);
+  const target = await tl((i) => window.__timelapse.focus(i), i);
+  const n = (await tl((i) => window.__timelapse.changed(i), i)) ? per : Math.max(1, Math.round(per / 3));
+  for (let k = 0; k < n; k++) await frame(target, 0.1);
+  if (flows) for (const id of await tl((i) => window.__timelapse.born(i), i)) {
+    const box = await tl((id) => window.__timelapse.cameoFrame(id), id);
+    const count = await tl((id) => window.__timelapse.cameoSteps(id), id);
+    await tl((id) => window.__timelapse.cameoStep(id, 0), id);
+    for (let r = 0; r < Math.round(fps * 0.6); r++) await frame(box, 0.2);   // fly in
     for (let k = 1; k < count; k++) {
-      await page.evaluate(({ id, k }) => window.__timelapse.cameoStep(id, k), { id, k });
-      for (let r = 0; r < 2; r++) await frame(box, 0.3);
+      await tl(({ id, k }) => window.__timelapse.cameoStep(id, k), { id, k });
+      for (let r = 0; r < 3; r++) await frame(box, 0.3);
     }
-    await hold(Math.round(fps * 0.6), box);
-    await page.evaluate(() => window.__timelapse.cameoClear());
-    for (let r = 0; r < Math.round(fps * 0.5); r++) await frame(ahead[i], 0.2);  // fly back out
+    await hold(Math.round(fps * 0.7), box);
+    await tl(() => window.__timelapse.cameoClear());
+    for (let r = 0; r < Math.round(fps * 0.5); r++) await frame(target, 0.2);  // fly back out
   }
   if (i % 25 === 0) console.log(`step ${i} of ${steps - 1}, ${frames} frames`);
 }
-await hold(fps * 3, ahead[steps - 1]);
+const all = await tl(() => window.__timelapse.frame());
+for (let r = 0; r < Math.round(fps * 0.8); r++) await frame(all, 0.15);
+await tl(() => window.__timelapse.card("outro"));
+await hold(fps * 3, all);
 ffmpeg.stdin.end();
 await done;
 await browser.close();

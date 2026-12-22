@@ -143,9 +143,11 @@ reader") and the Flows list marks flagged ones. Ship both files when the owner i
 
 ### 6b. Time-lapse (optional)
 Add `--timelapse` to `build_map.py`: a **Time-lapse** button plays the repo growing, one step per
-first-parent commit (one per merged PR), on today's map. Boxes appear with their first file and pulse
-when changed; each traced flow plays once when all its files exist (only the full flows when there are
-more than 12). `scripts/timeline.py` works out the steps and stops if replaying the history doesn't
+first-parent commit (one per merged PR), on today's map. Boxes appear with their first file; recent work
+glows and fades over 8 steps, with NEW / +lines labels; arrows draw in and fade out. The camera follows the
+work (Follow), with an overview every 25 steps. Each traced flow plays once when all its files exist (only
+the full flows when there are more than 12). Changes (C) lists the PR's files. Keys: Space, ← →, Esc.
+Authors are merged by email (GitHub noreply forms count as one person) under their latest name. `scripts/timeline.py` works out the steps and stops if replaying the history doesn't
 add up to today's map exactly.
 
 For a video: `node checks/record-timelapse.mjs <name>-flows.html --out <video>.mp4` (default 30 s of commits

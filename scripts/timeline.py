@@ -70,15 +70,30 @@ def atlas_data(atlas: pathlib.Path, repo: pathlib.Path) -> dict:
 
 def first_parent_log(repo: pathlib.Path) -> list[dict]:
     """Oldest first: sha, PR title (the merge body's first line), and every path change, for file existence."""
-    log = git(repo, "log", "--first-parent", "--diff-merges=first-parent", "-M", "--reverse", "--name-status", "--format=%x1e%H%x1f%s%x1f%b%x1f")
+    log = git(repo, "log", "--first-parent", "--diff-merges=first-parent", "-M", "--reverse", "--name-status",
+              "--format=%x1e%H%x1f%aN%x1f%aE%x1f%s%x1f%b%x1f")
     commits = []
     for record in log.split("\x1e")[1:]:
-        sha, subject, body, changes = record.split("\x1f", 3)
+        sha, name, email, subject, body, changes = record.split("\x1f", 5)
         match = PR.match(subject)
         title = next((line.strip() for line in body.split("\n") if line.strip()), "") if match else ""
         paths = [line.split("\t") for line in changes.strip().split("\n") if "\t" in line]
-        commits.append({"sha": sha, "title": title or subject, "pr": int(match.group(1)) if match else None, "paths": paths})
+        commits.append({"sha": sha, "title": title or subject, "pr": int(match.group(1)) if match else None, "paths": paths,
+                        "name": name, "who": person(email)})
+    # One spelling per person: the name they used most recently (git's .mailmap is already applied by %aN).
+    latest = {c["who"]: c["name"] for c in commits}
+    for c in commits:
+        c["author"] = latest[c["who"]]
     return commits
+
+
+NOREPLY = re.compile(r"^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$", re.I)
+
+
+def person(email: str) -> str:
+    """Who an email belongs to: GitHub's noreply forms (123+user@... and user@...) are the same person."""
+    found = NOREPLY.match(email.strip())
+    return "github:" + found.group(1).lower() if found else email.strip().lower()
 
 
 def trace_files(flows: pathlib.Path) -> dict[str, set[str]]:
@@ -189,7 +204,7 @@ def build(data: dict, log: list[dict], traces: dict[str, set[str]], model: dict 
         flows_born = sorted(t for t, files in flows_left.items() if files <= exists)
         for t in flows_born:
             del flows_left[t]
-        frames.append({"i": i, "sha": c["sh"], "date": c["d"], "author": c["a"], "title": g["title"], "pr": g["pr"],
+        frames.append({"i": i, "sha": c["sh"], "date": c["d"], "author": g.get("author", c["a"]), "title": g["title"], "pr": g["pr"],
                        "files_born": born_files, "files_gone": gone_files, "alive": dict(sorted(counts.items())),
                        "changed": dict(changed), "born": born, "emptied": sorted(b for b in counts_before if not counts[b]),
                        "arrows_add": [list(a) for a in added], "arrows_del": [list(a) for a in removed],
