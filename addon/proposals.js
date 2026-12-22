@@ -21,9 +21,13 @@ function typesIn(plan, expr) {
   return found;
 }
 // One type as a small table. `hit` fields are read at this step, `chg` fields are changed; the rest fold away.
-function typeCard(t, hit = new Set(), chg = new Set()) {
+// With a sample row (`sample`: "Type.field" -> value), a field that has a value shows it in place of its note.
+function typeCard(t, hit = new Set(), chg = new Set(), sample = null) {
+  const val = (f) => sample && Object.hasOwn(sample, `${t.name}.${f.name}`) ? sample[`${t.name}.${f.name}`] : undefined;
+  const third = (f) => val(f) !== undefined ? `<td class="sv"${f.note ? ` title="${esc(f.note)}"` : ""}>${esc(String(val(f)))}${chg.has(f.name) ? " <b>changed</b>" : ""}</td>`
+    : `<td>${f.values ? f.values.map(esc).join(" · ") : esc(f.note || "")}${chg.has(f.name) ? " <b>changed</b>" : ""}</td>`;
   const row = (f) => `<tr class="${chg.has(f.name) ? "chg" : hit.has(f.name) ? "hit" : ""}"><td>${esc(f.name)}${f.optional ? "?" : ""}</td>`
-    + `<td>${esc(f.type)}${f.nullable ? " | null" : ""}</td><td>${f.values ? f.values.map(esc).join(" · ") : esc(f.note || "")}${chg.has(f.name) ? " <b>changed</b>" : ""}</td></tr>`;
+    + `<td>${esc(f.type)}${f.nullable ? " | null" : ""}</td>${third(f)}</tr>`;
   const lit = t.fields.filter((f) => hit.has(f.name) || chg.has(f.name)), rest = t.fields.filter((f) => !lit.includes(f));
   const fold = lit.length && rest.length > 3;
   return `<div class="ty" data-type="${esc(t.name)}"><p><b>${esc(t.name)}</b><i>${ORIGIN[t.origin] || ""}</i>${t.summary ? `<span>${esc(t.summary)}</span>` : ""}</p>`
@@ -32,21 +36,57 @@ function typeCard(t, hit = new Set(), chg = new Set()) {
 }
 // Under a flow step: what it takes in and gives out; for the current step, the types themselves, with the
 // fields this step reads or changes marked, and the state it touches.
-function stepData(step, current) {
-  if (!flow || !(step.in || step.out || step.uses || step.changes)) return "";
-  const plan = planOf(flow.proposal);
-  let html = step.in || step.out ? `<em class="io">${step.in ? `<span>in</span> ${esc(step.in)}` : ""}${step.in && step.out ? " &nbsp;→&nbsp; " : ""}${step.out ? `<span>out</span> ${esc(step.out)}` : ""}</em>` : "";
-  if (!current || !plan) return html;
+// A plan that carries meaning (a sample row, or a why on a flow) shows less: a step that is not current is one
+// line, and the current step adds its example, its picture and what it takes and gives. The type cards, the spec
+// words and the state sit behind one "Show data" control, which stays as it is while the reader steps.
+const richPlan = (plan) => !!plan && !!(plan.sample || (plan.flows || []).some((f) => f.why));
+const isRich = (t) => !!t?.planned && richPlan(planOf(t.proposal));
+let dataOpen = false;
+function dataOf(step, plan, sample) {
   const names = (list) => (list || []).map((x) => { const dot = x.lastIndexOf("."), owner = x.slice(0, dot); return plan.types.some((t) => t.name === owner) ? [owner, x.slice(dot + 1)] : [null, x]; });
   const uses = names(step.uses), changes = names(step.changes);
   const shown = new Map(); // type -> card, in / out first, then the owners of the fields it touches
   for (const t of [...typesIn(plan, step.in), ...typesIn(plan, step.out), ...[...uses, ...changes].map(([owner]) => plan.types.find((t) => t.name === owner)).filter(Boolean)]) {
-    if (!shown.has(t.name)) shown.set(t.name, typeCard(t, new Set(uses.filter(([o]) => o === t.name).map(([, f]) => f)), new Set(changes.filter(([o]) => o === t.name).map(([, f]) => f))));
+    if (!shown.has(t.name)) shown.set(t.name, typeCard(t, new Set(uses.filter(([o]) => o === t.name).map(([, f]) => f)), new Set(changes.filter(([o]) => o === t.name).map(([, f]) => f)), sample));
   }
-  const held = (pairs, verb) => pairs.filter(([owner]) => !owner).map(([, name]) => { const st = plan.state.find((x) => x.name === name); return st ? `<span class="st${verb === "changes" ? " chg" : ""}">${verb} <b>${esc(name)}</b>: ${esc(st.type.replace(/^[a-z ]+:\s*/, ""))}${st.derived ? " (worked out, not stored)" : ""}</span>` : ""; }).join("");
+  const held = (pairs, verb) => pairs.filter(([owner]) => !owner).map(([, name]) => { const st = plan.state.find((x) => x.name === name); return st ? `<span class="st${verb === "changes" ? " chg" : ""}">${verb} <b>${esc(name)}</b>: ${esc(st.type.replace(/^[a-z ]+:\s*/, ""))}${st.derived ? " (worked out, not stored)" : ""}${sample && Object.hasOwn(sample, name) ? ` <span class="sv">${esc(String(sample[name]))}</span>` : ""}</span>` : ""; }).join("");
   const state = held(changes, "changes") + held(uses, "reads");
-  if (step.store && plan.stores[step.box]) html += `<span class="st store">rests in <b>${esc(plan.stores[step.box].name)}</b> (${esc(plan.stores[step.box].kind)})</span>`;
-  return html + (state ? `<div class="sts">${state}</div>` : "") + [...shown.values()].join("");
+  const store = step.store && plan.stores[step.box] ? `<span class="st store">rests in <b>${esc(plan.stores[step.box].name)}</b> (${esc(plan.stores[step.box].kind)})</span>` : "";
+  return store + (state ? `<div class="sts">${state}</div>` : "") + [...shown.values()].join("");
+}
+// A rule step's picture: a bar from 0 to 100, a labelled tick per mark, the stretch between them shaded and named.
+function pictureBar(p) {
+  const marks = (p.marks || []).filter((m) => Number.isFinite(+m.value)).map((m) => ({ label: m.label, v: Math.max(0, Math.min(100, +m.value)), raw: m.value })).sort((a, b) => a.v - b.v);
+  if (!marks.length) return "";
+  const lo = marks[0].v, hi = marks[marks.length - 1].v, unit = p.unit || "", text = (m) => `${m.label} ${m.raw}${unit}`;
+  // the lowest label ends at its tick, the highest starts at its tick, so the two never meet; any between go a row lower
+  const at = (m, i) => (marks.length > 1 && i === 0 ? (m.v > 24 ? `right:${100 - m.v}%` : "left:0") : m.v < 76 ? `left:${m.v}%` : "right:0");
+  const edge = marks.length > 1 ? [marks[0], marks[marks.length - 1]] : marks, mid = marks.slice(1, -1);
+  const tag = (m) => `<span class="mk" style="${at(m, marks.indexOf(m))}">${esc(text(m))}</span>`;
+  const c = (lo + hi) / 2, gapAt = c < 14 ? "left:0" : c > 86 ? "right:0" : `left:${c}%;transform:translateX(-50%)`;
+  return `<div class="pic" role="img" aria-label="${esc([...marks.map(text), p.gap || ""].filter(Boolean).join(", "))}">`
+    + `<div class="pl">${edge.map(tag).join("")}</div>`
+    + `<div class="pb"><span class="pg" style="left:${lo}%;width:${hi - lo}%"></span>${marks.map((m) => `<span class="pt" style="left:${m.v}%"></span>`).join("")}</div>`
+    + (mid.length ? `<div class="pl">${mid.map(tag).join("")}</div>` : "")
+    + (p.gap ? `<div class="pl"><span class="gp" style="${gapAt}">${esc(p.gap)}</span></div>` : "") + `</div>`;
+}
+function stepNow(step) {
+  const plan = planOf(flow.proposal);
+  let html = step.example ? `<em class="ex">${esc(step.example)}</em>` : "";
+  if (step.picture?.kind === "bar") html += pictureBar(step.picture);
+  const io = [step.in && `takes ${esc(step.in)}`, step.out && `gives ${esc(step.out)}`].filter(Boolean).join(" · ");
+  if (io) html += `<em class="io">${io}</em>`;
+  const more = specWords(step) + (stepBox(step) ? "" : `<small>not a box on the map</small>`) + (plan ? dataOf(step, plan, plan.sample?.values) : "");
+  return html + `<button type="button" class="fold" data-fold="1" aria-expanded="${dataOpen}">${dataOpen ? "Hide data" : "Show data"}</button>`
+    + (dataOpen ? `<div class="dat">${more}</div>` : "");
+}
+function stepData(step, current) {
+  if (isRich(flow)) return current ? stepNow(step) : "";
+  if (!flow || !(step.in || step.out || step.uses || step.changes)) return "";
+  const plan = planOf(flow.proposal);
+  const html = step.in || step.out ? `<em class="io">${step.in ? `<span>in</span> ${esc(step.in)}` : ""}${step.in && step.out ? " &nbsp;→&nbsp; " : ""}${step.out ? `<span>out</span> ${esc(step.out)}` : ""}</em>` : "";
+  if (!current || !plan) return html;
+  return html + dataOf(step, plan, null);
 }
 // The first screen: what is being built, for whom, the flows to play, the order, what goes first, the data.
 const topBoxes = () => D.nodes.filter((n) => n.parent === D.root).map((n) => n.id);
@@ -67,7 +107,7 @@ function showOverview() {
     return `<div id="overview"><p class="w">Plan · ${esc(p.status)} · not built · ${p.quoted} quoted from ${esc(p.spec.join(", "))}, ${p.assumed} assumed</p>`
       + (o.problem ? `<p class="lead">${esc(o.problem.text)}</p>` : "") + built
       + (o.users?.length ? `<h4>Who it is for</h4>${list(o.users)}` : "")
-      + `<h4>Flows: press one to play it</h4><ol class="ov flows">${p.flows.map((f) => `<li><button type="button" class="play" data-play="${esc(f.id)}">${esc(f.title)}</button></li>`).join("")}</ol>`
+      + `<h4>Flows: press one to play it</h4><ol class="ov flows">${p.flows.map((f) => `<li><button type="button" class="play" data-play="${esc(f.id)}">${esc(f.title)}${f.why ? `<small class="why">${esc(f.why)}</small>` : ""}</button></li>`).join("")}</ol>`
       + (o.build_order?.length ? `<h4>Build order</h4>${list(o.build_order, "ol")}` : "")
       + (o.cut_first ? `<h4>If time runs short</h4><p>${esc(o.cut_first.text)}</p>` : "")
       + (o.decisions?.length ? `<h4>Already decided</h4>${list(o.decisions)}` : "")
@@ -128,8 +168,10 @@ function proposalInfo(id) {
   const n = N.get(id), uses = PLANS.flatMap((p) => p.attachments.filter((a) => n?.kind === "file" ? a.file === n.path : chains.get(fileId(a.file))?.includes(id)).map((a) => [p, a]));
   return uses.length ? `<div class="c"><span class="l">Planned use</span><span class="t">${uses.map(([p, a]) => `proposal ${esc(p.name)}: <span class="mono">${esc(a.route || a.label || "")}</span>`).join("; ")}</span></div>` : "";
 }
-// A planned step's panel: its sentence and the spec words; no code pane.
+// A planned step's panel: its sentence and the spec words; no code pane. In a plan that carries meaning the spec
+// words sit in the step's "Show data" fold instead, and the code pane stays closed.
 function showPlan(step) {
+  if (isRich(flow) && flow.steps.includes(step)) { codeB.innerHTML = `<div class="plan" hidden></div>`; codeB.style.display = "none"; codeBox.classList.add("nocode"); return; }
   codeB.innerHTML = `<div class="plan"><p class="planned-note">Planned step: there is no code for this yet.</p>${specWords(step)}</div>`;
   codeB.style.display = "";
 }
@@ -183,6 +225,6 @@ function markPlanned() {
 }
 // For checks/check-map.mjs (the add-ons live inside the viewer's script scope, not on window).
 window.__plans = { D, viewCode: (id) => viewCode(id), proposalOf, rep: (id) => rep(id), play: (id, at) => playFlow(TRACES.find((t) => t.id === id), at || 0),
-  go: (i) => goStep(i), flow: () => flow, box: (step) => stepBox(step), overview: showOverview };
+  go: (i) => goStep(i), flow: () => flow, box: (step) => stepBox(step), overview: showOverview, rich: (t) => isRich(t || flow), dataOpen: () => dataOpen };
 // First view: the overview, with the whole map moved into the space it leaves free.
 if (PLANS.length) { showOverview(); setTimeout(() => { if (!flow && document.getElementById("overview")) { dockOverview(); reveal(topBoxes(), null); } }, 900); }
