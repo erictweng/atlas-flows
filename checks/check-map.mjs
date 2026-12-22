@@ -92,6 +92,8 @@ if (total) {
         const at = document.querySelector("#codeB div.at");
         if (t.steps[i].planned) { // a planned step has no code: it shows its spec words, and no code line at all
           if (at || document.querySelector("#codeB u") || !document.querySelector("#codeB .plan")) problems.push(`${t.id} step ${i + 1}: a planned step shows code`);
+        } else if (t.steps[i].contract) { // a step on the API's contract shows no raw contract text
+          if (at || document.querySelector("#codeB u")) problems.push(`${t.id} step ${i + 1}: a contract step shows the raw contract`);
         } else if (!at || !squash(at.textContent).includes(squash(t.steps[i].text))) problems.push(`${t.id} step ${i + 1}: its line isn't shown`);
         document.querySelector('#codeN button[data-nav="1"]')?.click(); await wait(15);
       }
@@ -351,7 +353,7 @@ if (await page.evaluate(() => typeof PROPOSALS !== "undefined" && Array.isArray(
             out.picN++; li.scrollIntoView({ block: "nearest" }); await wait(30);
             const pic = li.querySelector(".pic"), box = R(document.getElementById("codeM")); if (!pic) { out.pic.push(`${where}: no picture`); continue; }
             const labels = [...pic.querySelectorAll(".mk, .gp")];
-            for (const m of st.picture.marks) if (!labels.some((l) => l.textContent === `${m.label} ${m.value}${st.picture.unit || ""}`)) out.pic.push(`${where}: mark "${m.label}" isn't drawn`);
+            for (const m of st.picture.marks) if (!labels.some((l) => l.textContent.replace(/\s+/g, "") === `${m.label}${m.value}${st.picture.unit || ""}`.replace(/\s+/g, ""))) out.pic.push(`${where}: mark "${m.label}" isn't drawn`);
             if (pic.querySelectorAll(".pt").length !== st.picture.marks.length) out.pic.push(`${where}: ${pic.querySelectorAll(".pt").length} ticks for ${st.picture.marks.length} marks`);
             if (st.picture.gap && !labels.some((l) => l.classList.contains("gp") && l.textContent === st.picture.gap)) out.pic.push(`${where}: the gap label isn't drawn`);
             for (const l of labels) { const r = R(l); if (r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom || !r.width) out.pic.push(`${where}: "${l.textContent}" is outside the panel`); }

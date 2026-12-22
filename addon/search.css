@@ -244,3 +244,4 @@
 #codeM .pic .pb{position:relative;height:10px;margin:2px 0;border-radius:5px;background:color-mix(in srgb,var(--ink) 12%,transparent)}
 #codeM .pic .pg{position:absolute;top:0;bottom:0;background:color-mix(in srgb,#e8a13a 70%,transparent)}
 #codeM .pic .pt{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--ink)}
+.n[data-flow][data-used]::before{display:none}

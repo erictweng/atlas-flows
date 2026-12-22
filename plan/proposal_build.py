@@ -120,6 +120,7 @@ def planned_traces(proposal: dict) -> list[dict]:
                               **{k: step[k] for k in ("source", "quote", "assumed", *DATA_KEYS) if k in step}})
             else:  # a real step that touches a store is numbered on the store's box; its code is still its real line
                 steps.append({"layer": step["layer"], "does": step["does"], **step["real"], **{k: step[k] for k in DATA_KEYS if k in step},
+                              **({"contract": True} if pathlib.PurePath(step["real"]["file"]).name == "openapi.json" else {}),
                               **({"box": store_id(name, step["store"])} if step.get("store") else {})})
         crossed = [a.get("host_route") or a.get("route") for a in proposal.get("attachments", [])
                    if a["id"] in {s.get("attachment") for s in flow.get("steps", [])}]

@@ -18,7 +18,7 @@ const shortPath = (path) => path.split("/").slice(-2).join("/");
 const outsideByName = new Map(D.nodes.filter((n) => n.kind === "external").map((n) => [n.name, n.id]));
 // A planned step (a proposal, not built) names its box and has no code; a real step names a file:line.
 const stepBox = (step) => (step.box ? (N.has(step.box) ? step.box : null) : N.has(fileId(step.file)) ? fileId(step.file) : step.layer === "database" && N.has("db") ? "db" : null);
-const stepWhere = (s) => (s.planned ? `planned · ${s.assumed ? "assumed" : esc(s.source || "")}` : `${esc(shortPath(s.file))}:${s.line}`);
+const stepWhere = (s) => (s.planned ? `planned · ${s.assumed ? "assumed" : esc(s.source || "")}` : s.contract ? "the API's contract" : `${esc(shortPath(s.file))}:${s.line}`);
 const endBoxes = (trace) => [...(trace.ends.tables || []).map((t) => "t:" + t.name), ...(trace.ends.outside || []).map((o) => outsideByName.get(o.name))].filter((id) => id && N.has(id));
 const flowBoxes = (trace) => [...new Set([...trace.steps.map(stepBox).filter(Boolean), ...endBoxes(trace)])];
 // Outlines for matches, and step numbers for the flow being played. Called after every repaint.
@@ -184,6 +184,7 @@ function showCode(lines, first, at, query) {
 }
 function codeAt(spot, query) {
   if (spot.planned) { showPlan(spot); return; }
+  if (spot.contract) { showCode(null); return; } // known from the API's contract only: there is no code of ours to show
   const source = srcData?.[spot.file]?.t;
   if (source) showCode(source.split("\n"), 1, spot.line, query); else if (spot.near) showCode(spot.near.lines, spot.near.from, spot.line); else showCode(null);
 }
@@ -241,7 +242,7 @@ function showFlow() {
     html += `</div>`;
   }
   codeM.innerHTML = html;
-  codeN.innerHTML = `<button type="button" data-nav="-1"${flowAt ? "" : " disabled"}>← Back</button><span>Step ${flowAt + 1} of ${t.steps.length} · ${step.planned ? "planned: no code yet" : `<code>${esc(shortPath(step.file))}:${step.line}</code>`}</span><button type="button" data-whole="1">Whole flow</button><button type="button" data-nav="1"${flowAt < t.steps.length - 1 ? "" : " disabled"}>Next →</button>`;
+  codeN.innerHTML = `<button type="button" data-nav="-1"${flowAt ? "" : " disabled"}>← Back</button><span>Step ${flowAt + 1} of ${t.steps.length} · ${step.planned ? "planned: no code yet" : step.contract ? "from the API's contract" : `<code>${esc(shortPath(step.file))}:${step.line}</code>`}</span><button type="button" data-whole="1">Whole flow</button><button type="button" data-nav="1"${flowAt < t.steps.length - 1 ? "" : " disabled"}>Next →</button>`;
   codeAt(step);
   const current = codeM.querySelector("li.cur"); if (current) codeM.scrollTop = Math.max(0, current.offsetTop - codeM.offsetTop - 60);
 }

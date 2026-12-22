@@ -56,18 +56,21 @@ function dataOf(step, plan, sample) {
 }
 // A rule step's picture: a bar from 0 to 100, a labelled tick per mark, the stretch between them shaded and named.
 function pictureBar(p) {
-  const marks = (p.marks || []).filter((m) => Number.isFinite(+m.value)).map((m) => ({ label: m.label, v: Math.max(0, Math.min(100, +m.value)), raw: m.value })).sort((a, b) => a.v - b.v);
+  const marks = (p.marks || []).filter((m) => Number.isFinite(+m.value)).map((m) => ({ label: m.label, v: +m.value, raw: m.value })).sort((a, b) => a.v - b.v);
   if (!marks.length) return "";
-  const lo = marks[0].v, hi = marks[marks.length - 1].v, unit = p.unit || "", text = (m) => `${m.label} ${m.raw}${unit}`;
-  // the lowest label ends at its tick, the highest starts at its tick, so the two never meet; any between go a row lower
+  // percent runs 0 to 100; any other unit runs to a quarter past its highest mark
+  const full = p.unit === "%" ? 100 : Math.max(1, marks[marks.length - 1].v * 1.25);
+  for (const m of marks) m.v = Math.max(0, Math.min(100, (m.v / full) * 100));
+  const lo = marks[0].v, hi = marks[marks.length - 1].v, unit = p.unit ? (p.unit === "%" ? "%" : " " + p.unit) : "", text = (m) => `${m.label} ${m.raw}${unit}`;
+  // the lowest mark's label sits above the bar and every other mark gets its own row below, so labels never meet
   const at = (m, i) => (marks.length > 1 && i === 0 ? (m.v > 24 ? `right:${100 - m.v}%` : "left:0") : m.v < 76 ? `left:${m.v}%` : "right:0");
-  const edge = marks.length > 1 ? [marks[0], marks[marks.length - 1]] : marks, mid = marks.slice(1, -1);
+  const edge = marks.slice(0, 1), mid = marks.slice(1);
   const tag = (m) => `<span class="mk" style="${at(m, marks.indexOf(m))}">${esc(text(m))}</span>`;
   const c = (lo + hi) / 2, gapAt = c < 14 ? "left:0" : c > 86 ? "right:0" : `left:${c}%;transform:translateX(-50%)`;
   return `<div class="pic" role="img" aria-label="${esc([...marks.map(text), p.gap || ""].filter(Boolean).join(", "))}">`
     + `<div class="pl">${edge.map(tag).join("")}</div>`
     + `<div class="pb"><span class="pg" style="left:${lo}%;width:${hi - lo}%"></span>${marks.map((m) => `<span class="pt" style="left:${m.v}%"></span>`).join("")}</div>`
-    + (mid.length ? `<div class="pl">${mid.map(tag).join("")}</div>` : "")
+    + mid.map((m) => `<div class="pl">${tag(m)}</div>`).join("")
     + (p.gap ? `<div class="pl"><span class="gp" style="${gapAt}">${esc(p.gap)}</span></div>` : "") + `</div>`;
 }
 function stepNow(step) {
@@ -136,7 +139,10 @@ function dataChip() {
   let arrow = sideways ? (bx > ax ? "→" : "←") : by > ay ? "↓" : "↑", cx = x, cy = y;
   // too wide for the gap between the two boxes: sit just above the box it arrives at instead
   const gap = sideways ? Math.abs(bx - ax) - (ra.w + rb.w) / 2 : Math.abs(by - ay) - (ra.h + rb.h) / 2;
-  if (sideways ? w > gap - 8 : 28 > gap - 8) { cx = rb.x + w / 2; cy = rb.y - 17; arrow = "↓"; }
+  if (sideways ? w > gap - 8 : 28 > gap - 8) {
+    let top = b; while (N.get(top)?.parent && N.get(top).parent !== D.root && pos.get(N.get(top).parent)) top = N.get(top).parent;
+    cx = Math.max(pos.get(top).x + w / 2, Math.min(rb.x + rb.w / 2, pos.get(top).x + pos.get(top).w - w / 2)); cy = pos.get(top).y - 20; arrow = "↓";
+  }
   svg.insertAdjacentHTML("beforeend", `<g id="dflow" data-from="${esc(a)}" data-to="${esc(b)}"><rect x="${cx - w / 2}" y="${cy - 14}" width="${w}" height="28" rx="14"/><text x="${cx}" y="${cy + 4.5}" text-anchor="middle">${esc(label)} ${arrow}</text></g>`);
 }
 
