@@ -181,6 +181,21 @@ class GroupsTest(Fixture):
         traces = build_map.load_flows(self.flows, self.repo)
         self.assertEqual({t["id"]: t["area"] for t in traces}["sync"], "Commands people run")
 
+    def test_skipped_must_be_a_list(self):
+        # A string here crashed the page (t.skipped.map is not a function): verify.py stops it first.
+        run("make_groups.py", "--flows", self.flows, "--min", "1", "--atlas-html", self.tmp / "atlas.html")
+        groups = self.groups()
+        groups["commands"]["full"] = [{"title": "Sync", "entries": ["app sync"]}]
+        self.write_groups(groups)
+        self.write_traces()
+        self.assertEqual(self.verify("commands").returncode, 0)
+        bad = full("sync", ["app sync"])
+        bad["skipped"] = "the retry path"
+        (self.flows / "commands.json").write_text(json.dumps({"traces": [bad]}))
+        result = self.verify("commands")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("skipped is a list of short strings", result.stdout)
+
 
 class ReviewTest(Fixture):
     def setUp(self):

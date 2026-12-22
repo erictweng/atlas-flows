@@ -105,6 +105,9 @@ def check(group: str) -> list[str]:
             for key in ("data", "contract", "failure", "skipped"):
                 if key not in trace:
                     problems.append(f"{tid}: a full trace needs '{key}'")
+            skipped = trace.get("skipped", [])
+            if not isinstance(skipped, list) or not all(isinstance(x, str) for x in skipped):
+                problems.append(f"{tid}: skipped is a list of short strings (one per thing left out), not {type(skipped).__name__}")
             failure = trace.get("failure") or {}
             if not failure.get("question") or not failure.get("answer"):
                 problems.append(f"{tid}: failure needs a question and an answer")

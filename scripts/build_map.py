@@ -62,24 +62,35 @@ def patch_viewer(tool: pathlib.Path) -> None:
     swap("  renderEdges();\n}\nfunction fitTo(", "  renderEdges(); markFound();\n}\nfunction fitTo(")
     swap('+ btn("Copy for Claude Code", "copy");', '+ btn(isFile ? "View the code" : "Details and connections", "view") + btn("Copy for Claude Code", "copy");')
     swap('if (act === "diff") { showDiff', 'if (act === "view") { viewCode(id); return; }\n  if (act === "diff") { showDiff')
-    swap("(async () => {\n  pos = await layout();", (ADDON / "map-addon.js").read_text() + "\n" + (ADDON / "timelapse.js").read_text() + "\n(async () => {\n  pos = await layout();")
+    # Words fit inside their boxes (addon/fit.js): closed boxes grow to their name and summary, open boxes get
+    # header room for their wrapped summary, and boxes joined by a labelled arrow leave room for the label.
+    swap("  return [214, 76];\n}", "  return leafSize(n);\n}")
+    swap("const top = id === D.root ? 20 : 50;", "const top = id === D.root ? 20 : headTop(id);")
+    swap("const top = isOpen(n.id) && n.id !== D.root ? 50 : 20;", "const top = isOpen(n.id) && n.id !== D.root ? headTop(n.id) : 20;")
+    swap("async function layout() { raw = await elk.layout(graph()); return place(); }",
+         "async function layout() { headTops.clear(); raw = await elk.layout(graph()); if (fitHeads(raw)) raw = await elk.layout(graph()); return place(); }")
+    swap("    for (const r of rs) { w = Math.max(w, r.x + r.w + 18); h = Math.max(h, r.y + r.h + 18); }",
+         "    labelGap(n.children || [], rs);\n    for (const r of rs) { w = Math.max(w, r.x + r.w + 18); h = Math.max(h, r.y + r.h + 18); }")
+    # Boxes of a proposal (planned, not built) are drawn dashed.
+    swap('${sel === id ? " sel" : ""}`;', '${sel === id ? " sel" : ""}${proposalOf(id) ? " prop" : ""}`;')
+    swap("(async () => {\n  pos = await layout();", "\n".join((ADDON / f).read_text() for f in ("fit.js", "map-addon.js", "timelapse.js"))
+         + "\n(async () => {\n  pos = await layout();")
     viewer.write_text(html)
 
-    # The build copies only fields it knows: let boxes carry `direction` (layout) and `ref` (file:line).
+    # The build copies only fields it knows: let boxes carry `direction` (layout), `ref` (file:line) and
+    # `proposal` (the name of the planned, not-built proposal they belong to).
     build = tool / "build.mjs"
     text = build.read_text()
     anchor = "  if (n.quiet)"
-    if "n.direction" not in text or "n.ref" not in text:
+    fields = {"direction": "per-box layout direction", "ref": "file:line this box points at",
+              "proposal": "planned, not built: the proposal this box belongs to"}
+    missing = [f for f in fields if f"n.{f}" not in text]
+    if missing:
         if text.count(anchor) != 1:
-            sys.exit("Atlas build.mjs changed: can't find where to add `direction` and `ref`.")
+            sys.exit(f"Atlas build.mjs changed: can't find where to add {', '.join(missing)}.")
         lines = text.split("\n")
         at = next(i for i, line in enumerate(lines) if line.startswith(anchor))
-        extra = []
-        if "n.direction" not in text:
-            extra.append("  if (n.direction) nodes.get(n.id).direction = n.direction; // atlas-flows: per-box layout direction")
-        if "n.ref" not in text:
-            extra.append("  if (n.ref) nodes.get(n.id).ref = n.ref; // atlas-flows: file:line this box points at")
-        lines[at + 1 : at + 1] = extra
+        lines[at + 1 : at + 1] = [f"  if (n.{f}) nodes.get(n.id).{f} = n.{f}; // atlas-flows: {fields[f]}" for f in missing]
         build.write_text("\n".join(lines))
     if '"elk.direction": "RIGHT"' in viewer.read_text():
         viewer.write_text(viewer.read_text().replace('"elk.direction": "RIGHT"', '"elk.direction": n.direction || "RIGHT"', 1))

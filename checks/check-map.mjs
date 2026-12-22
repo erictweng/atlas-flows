@@ -154,6 +154,47 @@ if (await page.evaluate(() => !!window.__timelapse)) {
   check(`the time-lapse has one step per commit`, steps === (await T(() => DATA.history?.commits?.length)), `${steps} steps`);
 }
 
+// 5. Words fit inside their boxes, and arrow labels sit clear of boxes: at the first view, and with every box that
+//    holds boxes opened (closed boxes: no name or summary cut off; open boxes: header text ends above the boxes inside).
+const fitProblems = () => page.evaluate(() => {
+  document.getAnimations().forEach((a) => a.finish());
+  const bad = [], R = (e) => e.getBoundingClientRect(), boxes = [...document.querySelectorAll(".n")];
+  for (const el of boxes) {
+    const box = R(el), id = el.dataset.id, isOpen = el.classList.contains("open");
+    const name = el.querySelector(":scope > b"), sum = el.querySelector(":scope > .s"), texts = [name, sum].filter(Boolean);
+    if (!isOpen && name && name.scrollWidth > name.clientWidth + 1) bad.push(`${id}: name cut off`);
+    if (!isOpen && sum && sum.scrollHeight > sum.clientHeight + 1) bad.push(`${id}: summary cut off`);
+    if (texts.some((t) => [...t.getClientRects()].some((q) => q.bottom > box.bottom + 1 || q.right > box.right + 1))) bad.push(`${id}: text spills out`);
+    const count = el.querySelector(":scope > .c");
+    if (!isOpen && count && count.offsetParent && sum) {
+      const c = R(count);
+      if ([...sum.getClientRects()].some((q) => Math.min(q.right, c.right) > Math.max(q.left, c.left) && Math.min(q.bottom, c.bottom) > Math.max(q.top, c.top) + 1)) bad.push(`${id}: the count sits on the summary`);
+    }
+    if (isOpen) {
+      const inner = boxes.filter((k) => k !== el && (() => { const q = R(k); return q.left >= box.left && q.right <= box.right && q.top >= box.top && q.bottom <= box.bottom; })());
+      const textEnd = Math.max(...texts.flatMap((t) => [...t.getClientRects()].map((q) => q.bottom)));
+      if (inner.length && textEnd > Math.min(...inner.map((k) => R(k).top)) - 6) bad.push(`${id}: header text runs into the boxes inside it`);
+    }
+  }
+  for (const l of document.querySelectorAll("#edges g.lb rect")) {
+    const q = R(l);
+    for (const el of boxes) {
+      const k = R(el), inside = q.left >= k.left && q.right <= k.right && q.top >= k.top && q.bottom <= k.bottom;
+      if (Math.min(q.right, k.right) - Math.max(q.left, k.left) > 2 && Math.min(q.bottom, k.bottom) - Math.max(q.top, k.top) > 2
+          && !(el.classList.contains("open") && inside)) bad.push(`label "${l.nextElementSibling?.textContent}" covers ${el.dataset.id}`);
+    }
+  }
+  return bad;
+});
+await page.evaluate(() => window.__atlasFit.reset()); await page.waitForTimeout(1200);
+const fitTop = await fitProblems();
+const opened = await page.evaluate(() => window.__atlasFit.openAll()); await page.waitForTimeout(1200);
+const fitOpen = await fitProblems();
+await shot("7-all-open");
+check("words fit inside their boxes, and arrow labels sit clear of boxes", fitTop.length + fitOpen.length === 0,
+      `first view: ${fitTop.length}, all ${opened} boxes open: ${fitOpen.length}` + (fitTop.length + fitOpen.length ? "; " + [...fitTop, ...fitOpen].slice(0, 4).join("; ") : ""));
+await page.evaluate(() => window.__atlasFit.reset());
+
 check("no page errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 console.log(results.join("\n"));
 await browser.close();
