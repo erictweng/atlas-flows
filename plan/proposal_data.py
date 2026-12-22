@@ -16,7 +16,17 @@ proposal JSON unless noted:
   flow steps: in?, out? (type expressions: "Page<Equipment>", "Equipment[]", "Tier | null", or free text with a
               lowercase prefix: "user: date, note"), uses?: [names], changes?: [names], store?: <store id>
 
+The meaning keys (what the data means, with little text):
+
+  sample: {name, note, values: {"<name>": <value>}}   one made-up row that shows what the data looks like.
+      Required when there are types. name and note are required; every key of values is a declared name, and
+      a field with allowed values takes one of them (null too, when the field is nullable).
+  flow why.user?: a name from overview.users (who the flow is for)
+  step picture?: {kind: "bar", unit, marks: [{label, value}], gap?: <label>}   in place of a sentence.
+      2 or 3 marks; each label is 3 words at most and each value a number, from 0 to 100 when unit is "%".
+
 A name is a type ("Equipment"), a field ("Equipment.promised_delivery") or a state item ("rows").
+A word, in every word budget, is a run of characters holding a letter or digit: "·", "=" and "-" alone don't count.
 """
 from __future__ import annotations
 
@@ -26,6 +36,14 @@ PRIMITIVES = {"string", "number", "integer", "boolean", "null", "date", "datetim
 ORIGINS = ("api", "host", "planned")
 STORE_KINDS = ("memory", "table", "file", "browser")
 WRITE_LAYERS = {"store", "database"}
+
+
+LABEL_WORDS = 3
+
+
+def words(text) -> int:
+    """How many words a line has: separators such as "·" or "=" standing alone are not words."""
+    return sum(bool(re.search(r"[^\W_]", token)) for token in str(text).split())
 
 
 def free_text(expr: str) -> bool:
@@ -64,6 +82,11 @@ class Data:
         if owner in self.types:
             return None if field in self.fields(owner) else f"{owner} has no field {field!r}"
         return "is not a declared type, Type.field or state item"
+
+    def field(self, name: str) -> dict | None:
+        """The declared field a "Type.field" name points at, or None."""
+        owner, _, field = str(name).rpartition(".")
+        return next((f for f in self.types.get(owner, {}).get("fields") or [] if f.get("name") == field), None)
 
     def type_of(self, name: str) -> str | None:
         owner = str(name).rpartition(".")[0]
@@ -289,4 +312,68 @@ def check_overview(p) -> list[str]:
     return problems
 
 
-CHECKS = [check_types, check_state, check_stores, check_steps, check_field_coverage, check_overview]
+def check_sample(p) -> list[str]:
+    """One made-up row shows what the data looks like: its keys are declared names, its values allowed ones."""
+    data, sample = Data(p.d), p.d.get("sample")
+    if sample is None:
+        return ["a plan with types shows one sample row (sample: name, note, values)"] if data.types else []
+    if not isinstance(sample, dict):
+        return ["sample: is {name, note, values}"]
+    problems = []
+    if not str(sample.get("name") or "").strip() or not str(sample.get("note") or "").strip():
+        problems.append("sample: needs a name (which row it is) and a note (that the values are made up)")
+    values = sample.get("values")
+    if not isinstance(values, dict) or not values:
+        return problems + ["sample: values maps Type.field or state names to made-up values"]
+    for name, value in values.items():
+        wrong = data.resolve(name)
+        if wrong:
+            problems.append(f"sample value {name!r} {wrong}")
+            continue
+        field = data.field(name) or {}
+        allowed = field.get("values")
+        if allowed and value not in allowed and not (value is None and field.get("nullable")):
+            problems.append(f"sample value {name}: {value!r} is not one of its allowed values {allowed}")
+    return problems
+
+
+def check_pictures(p) -> list[str]:
+    """A step's picture is a bar with 2 or 3 short marks, each a number (a percent stays from 0 to 100)."""
+    problems = []
+    for flow in p.flows:
+        for n, step in enumerate(flow.get("steps", []), 1):
+            if "picture" not in step:
+                continue
+            pic, where = step["picture"], f"flow {flow.get('id')} step {n} picture"
+            if not isinstance(pic, dict) or pic.get("kind") != "bar":
+                problems.append(f"{where}: kind must be 'bar'")
+                continue
+            marks = pic.get("marks")
+            if not isinstance(marks, list) or not 2 <= len(marks) <= 3:
+                problems.append(f"{where}: has 2 or 3 marks")
+                continue
+            for i, mark in enumerate(marks, 1):
+                mark = mark if isinstance(mark, dict) else {}
+                label, value = mark.get("label"), mark.get("value")
+                if not isinstance(label, str) or not words(label) or words(label) > LABEL_WORDS:
+                    problems.append(f"{where} mark {i}: label is 1 to {LABEL_WORDS} words")
+                if not isinstance(value, (int, float)) or isinstance(value, bool):
+                    problems.append(f"{where} mark {i}: value is a number")
+                elif pic.get("unit") == "%" and not 0 <= value <= 100:
+                    problems.append(f"{where} mark {i}: a percent is from 0 to 100, got {value}")
+    return problems
+
+
+def check_why_users(p) -> list[str]:
+    """A flow's why names its user from the overview, when it names one."""
+    users = sorted(str(u.get("name")) for u in (p.d.get("overview") or {}).get("users") or [] if u.get("name"))
+    problems = []
+    for flow in p.flows:
+        why = flow.get("why")
+        if isinstance(why, dict) and why.get("user") is not None and why["user"] not in users:
+            problems.append(f"flow {flow.get('id')}: why.user {why['user']!r} is not one of overview.users {users}")
+    return problems
+
+
+CHECKS = [check_types, check_state, check_stores, check_steps, check_field_coverage, check_overview,
+          check_sample, check_pictures, check_why_users]

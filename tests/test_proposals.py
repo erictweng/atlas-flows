@@ -49,6 +49,9 @@ People miss due dates because the list lives in a spreadsheet.
 ## State
 - `rows: Item[]` in the list, from the load.
 - `DateChange`: `{ due }`, what Save sends.
+
+## Users
+- Pat, the planner: "Which items are due this week?"
 '''
 
 
@@ -77,17 +80,24 @@ def good():
         "state": [{"name": "rows", "type": "Item[]", "part": "list", **q(16, "`rows: Item[]` in the list")}],
         "stores": [{"id": "items", "name": "Items", "kind": "memory", "holds": ["Item"], "real": {"file": "app.py", "line": 4, "text": "items = {}"}}],
         "unused": [],
-        "overview": {"problem": {"text": "People miss due dates.", **q(13, "People miss due dates")}},
+        "overview": {"problem": {"text": "People miss due dates.", **q(13, "People miss due dates")},
+                     "users": [{"name": "Pat", "wants": "Which items are due this week?", **q(20, "Which items are due this week?")}]},
+        "sample": {"name": "Item 7", "note": "Made-up values, to show what the data looks like.",
+                   "values": {"Item.id": "7", "Item.due": "2027-01-05", "DateChange.due": "2027-01-12"}},
         "flows": [
             {"id": "see-the-list", "title": "See the list", "spec_flow": 1, "level": "short", "reads": ["Item"], "writes": ["rows"],
+             "why": {"text": "Pat sees every due date before one is missed.", "user": "Pat", **q(13, "People miss due dates")},
              **q(4, "show every item with its due date"), "steps": [
                  {"part": "list", "layer": "screen", "does": "The page opens and asks for the items.", **q(4, "See the list")},
                  {"part": "api", "layer": "client", "does": "The API layer sends GET /items.", "out": "request: GET /items", **q(4, "`GET /items`")},
                  {"real": {"file": "app.py", "line": 9, "text": "return list(items.values())"}, "layer": "route",
                   "does": "The host returns every item.", "attachment": "get-items", "out": "Item[]", "store": "items", "uses": ["Item.id"]},
                  {"part": "list", "layer": "screen", "does": "The list keeps the items and shows each due date.", "in": "Item[]",
-                  "changes": ["rows"], "uses": ["Item.due"], **q(4, "show every item with its due date")}]},
+                  "changes": ["rows"], "uses": ["Item.due"], "example": "Item 7 · due 2027-01-05",
+                  **q(4, "show every item with its due date")}]},
             {"id": "change-a-date", "title": "Change a date", "spec_flow": 2, "level": "short", "reads": [], "writes": ["Item.due"],
+             "why": {"text": "Pat fixes a date in the list, not a spreadsheet.", "user": "Pat",
+                     "assumed": "the spec gives no reason for changing a date"},
              **q(5, "Change a date"), "steps": [
                  {"part": "list", "layer": "screen", "does": "The user types a date and presses Save.", **q(5, "Type a date, Save")},
                  {"part": "api", "layer": "client", "does": "The API layer sends the PATCH.", "out": "DateChange", "uses": ["DateChange.due"],
@@ -96,6 +106,8 @@ def good():
                   "does": "The host saves the new due date.", "attachment": "patch-item", "in": "DateChange", "out": "Item",
                   "store": "items", "changes": ["Item.due"]},
                  {"part": "list", "layer": "screen", "does": "The returned row replaces the old one.", "in": "Item", "changes": ["rows"],
+                  "picture": {"kind": "bar", "unit": "days", "marks": [{"label": "old due", "value": 5}, {"label": "new due", "value": 12}],
+                              "gap": "7 days later"},
                   **q(5, "on 200 replace the row")}]},
         ],
         "not_drawn": [{"spec_flow": 3, "why": "the spec says it is not in v1"}],
@@ -130,7 +142,7 @@ class ProposalCheckTest(unittest.TestCase):
         problems, summary = proposal_check.check(good(), self.host, self.entries, self.spec_root)
         self.assertEqual(problems, [])
         self.assertEqual(summary, "proposal due-board: 2 parts, 2 attachments, 2 flows (2 cross into the host), "
-                                  "2 types (3 fields), 14 quoted, 1 assumed, 1 questions open: OK")
+                                  "2 types (3 fields), 16 quoted, 2 assumed, 1 questions open: OK")
 
     def test_the_fixture_routes_are_real_entry_points(self):
         self.assertEqual(sorted(e["id"] for e in self.entries), ["GET /items", "PATCH /items/{item_id}"])
@@ -277,6 +289,107 @@ class ProposalCheckTest(unittest.TestCase):
             change(broken["types"][0]["fields"])
             broken["unused"] = [{"field": "Item.colour", "why": "for this test only"}] if "colour" in expect else []
             self.assertTrue(any(expect in p for p in check(broken)), f"{expect!r} not in {check(broken)}")
+
+    # meaning with little text: a why per flow, a sample row, examples and pictures, the word budget
+    def test_every_flow_says_why_it_exists(self):
+        self.broken(lambda d: d["flows"][0].pop("why"), "flow see-the-list: needs a `why`")
+        self.broken(lambda d: d["flows"][0]["why"].update(text=""), "flow see-the-list: needs a `why`")
+
+    def test_why_is_twelve_words_at_most(self):
+        self.broken(lambda d: d["flows"][0]["why"].update(text="Pat sees every single due date on the list well before one is missed."),
+                    "why.text is one line of at most 12 words")
+        data = good()
+        data["flows"][0]["why"]["text"] = "Pat sees every due date on the list before one is missed."  # 12 words
+        self.assertEqual(self.problems(data), [])
+
+    def test_why_is_grounded_and_an_assumed_why_is_counted(self):
+        self.broken(lambda d: d["flows"][0]["why"].update(quote="nothing like this"), "flow see-the-list why: spec.md:13 does not contain")
+        self.broken(lambda d: [d["flows"][0]["why"].pop(k) for k in ("source", "quote")], "flow see-the-list why: needs source + quote")
+        data = good()
+        data["flows"][1]["why"] = {"text": "Pat fixes a date in the list.", **{"source": "spec.md:13", "quote": "the list lives in a spreadsheet"}}
+        summary = proposal_check.check(data, self.host, self.entries, self.spec_root)[1]
+        self.assertIn("17 quoted, 1 assumed", summary)
+
+    def test_why_user_is_one_of_the_overview_users(self):
+        self.broken(lambda d: d["flows"][0]["why"].update(user="Sam"), "why.user 'Sam' is not one of overview.users ['Pat']")
+        data = good()
+        data["flows"][0]["why"].pop("user")
+        self.assertEqual(self.problems(data), [], "a why may leave out the user")
+
+    def test_does_is_fifteen_words_at_most(self):
+        self.broken(lambda d: d["flows"][0]["steps"][0].update(does="The page opens and right away asks the API layer for every item it has today."),
+                    "`does` is one plain sentence of at most 15 words")
+        data = good()
+        data["flows"][0]["steps"][0]["does"] = "The page opens and right away asks the API layer for every item · today."  # 15 words, · is not one
+        self.assertEqual(self.problems(data), [])
+
+    def test_example_is_fourteen_words_at_most(self):
+        self.broken(lambda d: d["flows"][0]["steps"][3].update(example="Item 7 is due on 2027-01-05 and item 8 is due on 2027-01-09 too, today"),
+                    "`example` is one line of at most 14 words")
+        self.broken(lambda d: d["flows"][0]["steps"][3].update(example=["Item 7"]), "`example` is one line of real-looking values")
+        data = good()
+        data["flows"][0]["steps"][3]["example"] = "Item 7 = due 2027-01-05 · item 8 = due 2027-01-09 · item 9 = due 2027-01-12"  # 12 words, 18 tokens
+        self.assertEqual(self.problems(data), [])
+
+    def test_sample_names_declared_fields_with_allowed_values(self):
+        self.broken(lambda d: d["sample"]["values"].update({"Item.colour": "red"}), "sample value 'Item.colour' Item has no field 'colour'")
+        self.broken(lambda d: d["sample"]["values"].update({"nope": 1}), "sample value 'nope' is not a declared type")
+        self.broken(lambda d: d["types"][0]["fields"][0].update(values=["A1", "B2"]), "sample value Item.id: '7' is not one of its allowed values")
+        data = good()
+        data["types"][0]["fields"][1]["values"] = ["2027-01-05"]
+        data["sample"]["values"]["Item.due"] = None  # nullable, so null is allowed too
+        data["sample"]["values"]["rows"] = "1 item"  # a state item
+        self.assertEqual(self.problems(data), [])
+
+    def test_sample_has_a_name_a_note_and_values(self):
+        self.broken(lambda d: d["sample"].pop("name"), "sample: needs a name (which row it is) and a note")
+        self.broken(lambda d: d["sample"].pop("note"), "sample: needs a name (which row it is) and a note")
+        self.broken(lambda d: d["sample"].update(values={}), "sample: values maps Type.field or state names")
+
+    def test_a_plan_with_types_shows_one_sample_row(self):
+        self.broken(lambda d: d.pop("sample"), "a plan with types shows one sample row")
+
+    def test_picture_is_a_bar_with_two_or_three_short_numeric_marks(self):
+        pic = lambda d: d["flows"][1]["steps"][3]["picture"]  # noqa: E731
+        self.broken(lambda d: pic(d).update(kind="pie"), "flow change-a-date step 4 picture: kind must be 'bar'")
+        self.broken(lambda d: pic(d)["marks"].pop(), "picture: has 2 or 3 marks")
+        self.broken(lambda d: pic(d)["marks"].extend([{"label": "a", "value": 1}, {"label": "b", "value": 2}]), "picture: has 2 or 3 marks")
+        self.broken(lambda d: pic(d)["marks"][0].update(label="the old due date"), "picture mark 1: label is 1 to 3 words")
+        self.broken(lambda d: pic(d)["marks"][1].update(value="12"), "picture mark 2: value is a number")
+        self.broken(lambda d: pic(d).update(unit="%") or pic(d)["marks"][1].update(value=120), "picture mark 2: a percent is from 0 to 100, got 120")
+        data = good()
+        pic(data)["marks"].append({"label": "today", "value": 8})
+        pic(data)["marks"][1]["value"] = 120  # not a percent, so any number
+        self.assertEqual(self.problems(data), [])
+
+    def test_a_flow_with_a_rule_step_shows_an_example_or_a_picture(self):
+        def rule_without_example(d):
+            d["flows"][0]["steps"][0]["layer"] = "service"
+            d["flows"][0]["steps"][3].pop("example")
+        self.broken(rule_without_example, "flow see-the-list: has a rule step (layer service), so one step shows an example or a picture")
+        data = good()
+        data["flows"][0]["steps"][0]["layer"] = "service"
+        self.assertEqual(self.problems(data), [], "the example on step 4 is enough")
+        data["flows"][1]["steps"][1]["layer"] = "service"
+        self.assertEqual(self.problems(data), [], "a picture is enough too")
+
+    def test_a_long_flow_is_a_note_not_a_problem(self):
+        data = good()
+        data["flows"][0]["steps"] += [{"part": "list", "layer": "screen", "does": f"The list shows extra row {i}.",
+                                       "assumed": "for this test only"} for i in range(5)]
+        self.assertEqual(self.problems(data), [])
+        self.assertEqual(proposal_check.notes(data), ["note: flow see-the-list has 9 steps (over 8: consider splitting)"])
+        data["flows"][0]["steps"].pop()
+        self.assertEqual(proposal_check.notes(data), [], "8 steps is inside the budget")
+        data["flows"][0]["steps"].append(data["flows"][0]["steps"][-1])
+        path = self.tmp / "long.json"
+        path.write_text(json.dumps(data))
+        run = subprocess.run([sys.executable, str(ROOT / "plan/proposal_check.py"), "--proposal", path, "--host", self.host,
+                              "--entries", self.tmp / "flows/entries.json", "--spec-root", self.spec_root], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        lines = run.stdout.strip().split("\n")
+        self.assertTrue(lines[-2].endswith(": OK"), lines)
+        self.assertEqual(lines[-1], "note: flow see-the-list has 9 steps (over 8: consider splitting)")
 
     # questions
     def test_ready_needs_every_answer(self):

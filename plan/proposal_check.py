@@ -23,9 +23,17 @@ The shape (keys not listed are ignored):
                  to: {file, line, text}, label, GROUND}]
   host_data: [{name: "Equipment.promised_delivery", file, line, text}]   what the host already holds
   flows: [{id, title, spec_flow: <number in the spec's Core flows>, level: full | short, reads: [...],
-           writes: [...], GROUND, steps: [STEP, ...]}]
+           writes: [...], why, GROUND, steps: [STEP, ...]}]
+    why:           {text, user?, GROUND}                       why the flow exists, 12 words at most; user is a
+                                                               name from overview.users. An assumed why counts
+                                                               in the "assumed" total.
     STEP, planned: {part, layer, does, GROUND}                 a sentence, no code
     STEP, real:    {real: {file, line, text}, layer, does, attachment?}
+    every STEP:    does is one sentence of 15 words at most; example? is one line of 14 words at most with
+                   real-looking values ("120 of 400 m = 30% done"); picture? is a bar (plan/proposal_data.py).
+                   A flow with a rule step (layer service) shows an example or a picture on one of its steps.
+                   A flow over 8 steps is not a problem: it prints a note after the summary (consider splitting).
+  sample: {name, note, values}                              one made-up row (plan/proposal_data.py)
   not_drawn: [{spec_flow, why}]                             spec flows deliberately left off the map
   questions: [{id, q, why, answer?}]                        open points, asked in one numbered message
 
@@ -47,10 +55,12 @@ SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import list_entries  # noqa: E402
 import proposal_data  # noqa: E402
+from proposal_data import words  # noqa: E402
 from verify import LAYERS, squash  # noqa: E402
 
 PART_KINDS = {"screen", "client", "service", "store", "test"}
 WRITE_LAYERS = {"store", "database"}
+WHY_WORDS, DOES_WORDS, EXAMPLE_WORDS, MOST_STEPS = 12, 15, 14, 8
 
 
 class Proposal:
@@ -152,12 +162,24 @@ def check_shape(p: Proposal) -> list[str]:
         fid = flow.get("id")
         if flow.get("level") not in ("full", "short"):
             problems.append(f"flow {fid}: level must be 'full' or 'short'")
-        for n, step in enumerate(flow.get("steps", []), 1):
+        why = flow.get("why")
+        if not isinstance(why, dict) or not words(why.get("text") or ""):
+            problems.append(f"flow {fid}: needs a `why`: one line on why the flow exists (why.text)")
+        elif words(why["text"]) > WHY_WORDS:
+            problems.append(f"flow {fid}: why.text is one line of at most {WHY_WORDS} words")
+        steps = flow.get("steps", [])
+        if any(s.get("layer") == "service" for s in steps) and not any(s.get("example") or s.get("picture") for s in steps):
+            problems.append(f"flow {fid}: has a rule step (layer service), so one step shows an example or a picture")
+        for n, step in enumerate(steps, 1):
             where = f"flow {fid} step {n}"
             if step.get("layer") not in LAYERS:
                 problems.append(f"{where}: layer must be one of {sorted(LAYERS)}")
-            if not step.get("does") or len(str(step["does"]).split()) > 22:
-                problems.append(f"{where}: `does` is one plain sentence of at most 22 words")
+            if not step.get("does") or words(step["does"]) > DOES_WORDS:
+                problems.append(f"{where}: `does` is one plain sentence of at most {DOES_WORDS} words")
+            if "example" in step and (not isinstance(step["example"], str) or not words(step["example"])):
+                problems.append(f"{where}: `example` is one line of real-looking values")
+            elif "example" in step and words(step["example"]) > EXAMPLE_WORDS:
+                problems.append(f"{where}: `example` is one line of at most {EXAMPLE_WORDS} words")
             if ("part" in step) == ("real" in step):
                 problems.append(f"{where}: a step is either planned (part + sentence) or real (real: file, line, text)")
             elif "part" in step:
@@ -181,6 +203,8 @@ def check_grounded(p: Proposal) -> list[str]:
         problems += p.grounded(f"attachment {att.get('id')}", att)
     for flow in p.flows:
         problems += p.grounded(f"flow {flow.get('id')}", flow)
+        if isinstance(flow.get("why"), dict):
+            problems += p.grounded(f"flow {flow.get('id')} why", flow["why"])
         for n, step in enumerate(flow.get("steps", []), 1):
             if "part" in step:
                 problems += p.grounded(f"flow {flow.get('id')} step {n}", step)
@@ -317,6 +341,12 @@ def check(data: dict, host: pathlib.Path, entries: list[dict], spec_root: pathli
     return problems, summary
 
 
+def notes(data: dict) -> list[str]:
+    """Advice that is not a problem: printed after the summary, and the exit code stays the same."""
+    return [f"note: flow {f.get('id')} has {len(f.get('steps', []))} steps (over {MOST_STEPS}: consider splitting)"
+            for f in data.get("flows", []) if len(f.get("steps", [])) > MOST_STEPS]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--proposal", required=True, type=pathlib.Path)
@@ -330,11 +360,13 @@ def main() -> None:
     problems, summary = check(data, args.host, json.loads(args.entries.read_text()), args.spec_root,
                               json.loads(args.openapi.read_text()) if args.openapi else None)
     if args.json:
-        print(json.dumps({"problems": problems, "summary": summary}, indent=1))
+        print(json.dumps({"problems": problems, "summary": summary, "notes": notes(data)}, indent=1))
     else:
         for problem in problems:
             print("  - " + problem)
         print(summary)
+        for note in notes(data):
+            print(note)
     sys.exit(1 if problems else 0)
 
 
