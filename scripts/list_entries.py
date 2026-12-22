@@ -1,7 +1,7 @@
 """List every place the outside world enters a codebase, and where its front end calls each one.
 
 Finds, without running the code:
-  - FastAPI / APIRouter routes   (@app.get, @router.post, ... with APIRouter(prefix=...))
+  - FastAPI / APIRouter routes   (@app.get, @router.post, ... with APIRouter(prefix=...)); @app.websocket("/x") is "WS /x"
   - Flask routes                 (@app.route("/x", methods=[...]))
   - Express / Hono style routes  (app.get("/x", ...), router.post('/x', ...)) in .js/.ts files
   - Typer / Click CLI commands   (@app.command(), @cli.command("name"))
@@ -71,6 +71,8 @@ def python_routes(path: pathlib.Path, root: pathlib.Path) -> list[dict]:
             sub = deco.args[0].value if deco.args and isinstance(deco.args[0], ast.Constant) else ""
             if attr in METHODS:
                 methods = [attr.upper()]
+            elif attr == "websocket":  # FastAPI / Starlette WebSocket endpoint
+                methods = ["WS"]
             elif attr == "route":
                 listed = next((k.value for k in deco.keywords if k.arg == "methods"), None)
                 methods = [e.value.upper() for e in listed.elts] if isinstance(listed, (ast.List, ast.Tuple)) else ["GET"]
