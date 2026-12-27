@@ -146,3 +146,17 @@ class ArgparseCliTest(unittest.TestCase):
         self.assertEqual(set(found), {"python scripts/tool.py plan", "python scripts/tool.py step", "python scripts/tool.py confirm"})
         self.assertEqual(found["python scripts/tool.py plan"]["line"], 9)
         self.assertEqual(found["python scripts/tool.py step"]["line"], 11)
+
+
+class McpToolsTest(unittest.TestCase):
+    """--mcp lists the tools an MCP server registers."""
+
+    def test_go_and_python(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "tools.go").write_text('func reg(s *mcp.Server) {\n\tmcp.AddTool(s, &mcp.Tool{Name: "muse_chat", Description: x},\n\t\th)\n}\n')
+            (root / "srv.py").write_text("@mcp.tool()\ndef search(q):\n    \"\"\"Search it.\"\"\"\n")
+            go = list_entries.mcp_tools(root / "tools.go", root)
+            py = list_entries.mcp_tools(root / "srv.py", root)
+        self.assertEqual([(e["id"], e["line"]) for e in go], [("MCP muse_chat", 2)])
+        self.assertEqual([(e["id"], e["doc"]) for e in py], [("MCP search", "Search it.")])

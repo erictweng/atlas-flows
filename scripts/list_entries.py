@@ -7,6 +7,7 @@ Finds, without running the code:
   - Typer / Click CLI commands   (@app.command(), @cli.command("name")); argparse subcommands (sub.add_parser("x"))
   - Next.js App Router            (--next <app dir>: route.ts handlers GET/POST/..., and page.tsx pages)
   - Python http.server handlers   (--http-server <file>: do_GET/do_POST and the self.path values they accept)
+  - MCP tools                     (--mcp <file>: Go mcp.AddTool(s, &mcp.Tool{Name: ...}), Python @mcp.tool())
   - npm scripts                   (--npm-scripts: package.json scripts that run a file in the repo;
                                    test/lint/typecheck scripts are left out)
 and, for each route, the front-end lines that call it (any string literal that matches the path). A
@@ -175,6 +176,27 @@ def run_scripts(folder: pathlib.Path, root: pathlib.Path) -> list[dict]:
     return found
 
 
+MCP_TOOL_GO = re.compile(r'AddTool\(\s*\w+\s*,\s*&mcp\.Tool\{\s*Name:\s*"([\w.-]+)"')
+
+
+def mcp_tools(path: pathlib.Path, root: pathlib.Path) -> list[dict]:
+    """MCP tools a server registers: Go `mcp.AddTool(s, &mcp.Tool{Name: "x", ...})`, Python `@mcp.tool()` functions."""
+    rel, found = str(path.relative_to(root)), []
+    if path.suffix == ".go":
+        for number, text in enumerate(path.read_text(errors="replace").split("\n"), 1):
+            for name in MCP_TOOL_GO.findall(text):
+                found.append({"id": f"MCP {name}", "kind": "command", "handler": "", "file": rel, "line": number, "doc": ""})
+    elif path.suffix == ".py":
+        for node in ast.walk(parse(path)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for deco in node.decorator_list:
+                    func = deco.func if isinstance(deco, ast.Call) else deco
+                    if isinstance(func, ast.Attribute) and func.attr == "tool":
+                        found.append({"id": f"MCP {node.name}", "kind": "command", "handler": node.name, "file": rel,
+                                      "line": node.lineno, "doc": doc_line(node)})
+    return found
+
+
 NEXT_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 NEXT_EXPORT = re.compile(r"^export\s+(?:async\s+)?function\s+(" + "|".join(NEXT_METHODS) + r")\b|^export\s+const\s+(" + "|".join(NEXT_METHODS) + r")\s*=")
 
@@ -333,6 +355,7 @@ def main() -> None:
     ap.add_argument("--next", action="append", default=[], help="Next.js App Router app/ folder (repeatable)")
     ap.add_argument("--http-server", action="append", default=[], help="Python http.server handler file (repeatable)")
     ap.add_argument("--scripts", action="append", default=[], help="folder of files run directly: python x.py, node x.mjs (repeatable)")
+    ap.add_argument("--mcp", action="append", default=[], help="MCP server file registering tools (repeatable)")
     ap.add_argument("--npm-scripts", action="store_true", help="package.json scripts that run a repo file")
     ap.add_argument("--npm-skip", default=r"^(test|lint|typecheck)", help="regex of script names to leave out")
     ap.add_argument("--openapi", help="openapi.json to cross-check the routes against")
@@ -349,6 +372,8 @@ def main() -> None:
                 entries += js_routes(path, root)
     for file in args.cli:
         entries += cli_commands(root / file, root)
+    for file in args.mcp:
+        entries += mcp_tools(root / file, root)
     for folder in args.next:
         entries += next_entries(root / folder, root)
     for file in args.http_server:
