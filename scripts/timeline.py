@@ -148,6 +148,12 @@ def build(data: dict, log: list[dict], traces: dict[str, set[str]], model: dict 
         sys.exit("Atlas's history and git's first-parent log disagree; is the repo shallow, or the map built from another clone?")
     nodes = {n["id"]: n for n in data["nodes"]}
     leaf = lambda node: nodes[node]["parent"] if nodes.get(node, {}).get("kind") == "file" else node  # noqa: E731
+    # A box on today's map that holds files but no file boxes (Atlas draws no box for a stylesheet, say): the files
+    # Atlas files under it, code or not, are what make it appear. A box that has file boxes still waits for its code.
+    has_files = {n["parent"] for n in data["nodes"] if n["kind"] == "file"}
+    bare = {n["id"] for n in data["nodes"] if n["kind"] not in ("file", "table", "external", "actor") and n["id"] not in has_files
+            and not any(m.get("parent") == n["id"] for m in data["nodes"])}
+    counted = lambda f: (is_code(f["p"]) or f["n"] in bare) and not skipped(f["p"])  # noqa: E731
     today = {(e["s"], e["t"]) for e in data["edges"] if e["s"].startswith("f:") and e["t"].startswith("f:")}
     alive: dict[str, str] = {}           # code file path -> the node it sits in
     lines: collections.Counter = collections.Counter()
@@ -159,7 +165,7 @@ def build(data: dict, log: list[dict], traces: dict[str, set[str]], model: dict 
     frames = []
     for i, (c, g) in enumerate(zip(commits, log)):
         born_files, gone_files, changed = [], [], collections.defaultdict(lambda: {"add": 0, "del": 0, "files": 0})
-        files = [f for f in c["files"] if is_code(f["p"]) and not skipped(f["p"])]
+        files = [f for f in c["files"] if counted(f)]
         # Renames and deletes first: a commit can move a.js away and add a new a.js in the same step.
         moved = {}
         for f in files:
@@ -182,7 +188,8 @@ def build(data: dict, log: list[dict], traces: dict[str, set[str]], model: dict 
             if f["p"] not in alive and f["n"].startswith("f:"):
                 born_files.append(f["n"])
             alive[f["p"]] = f["n"]
-            lines[f["p"]] += (moved.get(f["from"], 0) if f["st"] == "R" else 0) + f["add"] - f["del"]
+            if is_code(f["p"]):  # files and lines count code only: a stylesheet makes its box appear, nothing more
+                lines[f["p"]] += (moved.get(f["from"], 0) if f["st"] == "R" else 0) + f["add"] - f["del"]
         for status, *paths in sorted(g["paths"], key=lambda row: not row[0].startswith(("R", "D"))):
             if status.startswith(("R", "D")):
                 exists.discard(paths[0])
@@ -208,15 +215,17 @@ def build(data: dict, log: list[dict], traces: dict[str, set[str]], model: dict 
                        "files_born": born_files, "files_gone": gone_files, "alive": dict(sorted(counts.items())),
                        "changed": dict(changed), "born": born, "emptied": sorted(b for b in counts_before if not counts[b]),
                        "arrows_add": [list(a) for a in added], "arrows_del": [list(a) for a in removed],
-                       "flows_born": flows_born, "files": len(alive), "lines": sum(lines.values()), "boxes": len(counts)})
+                       "flows_born": flows_born, "files": sum(1 for p in alive if is_code(p)), "lines": sum(lines.values()),
+                       "boxes": len(counts)})
         counts_before = counts
 
     # Self-check against today's map.
     on_map = {n["path"] for n in data["nodes"] if n["kind"] == "file"}
+    code_alive = {p for p in alive if is_code(p)}
     problems = []
-    if set(alive) != on_map:
-        problems.append(f"files after the last frame differ from today's map: missing {sorted(on_map - set(alive))[:5]}, "
-                        f"extra {sorted(set(alive) - on_map)[:5]}")
+    if code_alive != on_map:
+        problems.append(f"files after the last frame differ from today's map: missing {sorted(on_map - code_alive)[:5]}, "
+                        f"extra {sorted(code_alive - on_map)[:5]}")
     if arrows - today:
         problems.append(f"{len(arrows - today)} replayed arrows aren't on today's map, e.g. {sorted(arrows - today)[:3]}")
     if today - arrows:
