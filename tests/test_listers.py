@@ -15,6 +15,7 @@ import unittest
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import make_groups  # noqa: E402
+import list_entries  # noqa: E402
 
 FILES = {
     "app/api/things/route.ts": "import x from 'y';\n\nexport async function GET() {\n  return 1;\n}\n\n/** Adds a thing. */\nexport async function POST(r: Request) {\n  return 2;\n}\n",
@@ -118,3 +119,30 @@ class RunScriptsTest(unittest.TestCase):
         self.assertEqual((entries["python tools/build.py"]["line"], entries["python tools/build.py"]["doc"], entries["python tools/build.py"]["handler"]), (11, "Build the thing.", "main"))
         self.assertEqual(entries["python tools/quick.py"]["line"], 1)  # no main(): the guard itself
         self.assertEqual((entries["node checks/check.mjs"]["line"], entries["node checks/check.mjs"]["doc"]), (3, "Check a built page."))
+
+
+class ArgparseCliTest(unittest.TestCase):
+    """--cli also lists argparse subcommands, including ones made in a loop, at their dispatch branch."""
+
+    def test_add_parser_and_loops(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "scripts").mkdir()
+            (root / "scripts/tool.py").write_text(
+                "import argparse\n"
+                "def main():\n"
+                "    p = argparse.ArgumentParser()\n"
+                "    sub = p.add_subparsers(dest='cmd')\n"
+                "    sub.add_parser('plan')\n"
+                "    for name in ('step', 'confirm'):\n"
+                "        sub.add_parser(name)\n"
+                "    a = p.parse_args()\n"
+                "    if a.cmd == 'plan':\n"
+                "        return 1\n"
+                "    if a.cmd in ('step', 'confirm'):\n"
+                "        return 2\n")
+            found = {e["id"]: e for e in list_entries.cli_commands(root / "scripts/tool.py", root)}
+        self.assertEqual(set(found), {"python scripts/tool.py plan", "python scripts/tool.py step", "python scripts/tool.py confirm"})
+        self.assertEqual(found["python scripts/tool.py plan"]["line"], 9)
+        self.assertEqual(found["python scripts/tool.py step"]["line"], 11)

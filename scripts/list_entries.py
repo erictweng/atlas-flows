@@ -4,7 +4,7 @@ Finds, without running the code:
   - FastAPI / APIRouter routes   (@app.get, @router.post, ... with APIRouter(prefix=...)); @app.websocket("/x") is "WS /x"
   - Flask routes                 (@app.route("/x", methods=[...]))
   - Express / Hono style routes  (app.get("/x", ...), router.post('/x', ...)) in .js/.ts files
-  - Typer / Click CLI commands   (@app.command(), @cli.command("name"))
+  - Typer / Click CLI commands   (@app.command(), @cli.command("name")); argparse subcommands (sub.add_parser("x"))
   - Next.js App Router            (--next <app dir>: route.ts handlers GET/POST/..., and page.tsx pages)
   - Python http.server handlers   (--http-server <file>: do_GET/do_POST and the self.path values they accept)
   - npm scripts                   (--npm-scripts: package.json scripts that run a file in the repo;
@@ -112,7 +112,42 @@ def cli_commands(path: pathlib.Path, root: pathlib.Path) -> list[dict]:
                 named = named or next((k.value.value for k in (call.keywords if call else []) if k.arg == "name"), None)
                 found.append({"id": f"{program} {named or node.name.replace('_', '-')}", "kind": "command", "handler": node.name,
                               "file": str(path.relative_to(root)), "line": node.lineno, "doc": doc_line(node)})
-    return found
+    return found or argparse_commands(tree, path, root)
+
+
+def argparse_commands(tree: ast.Module, path: pathlib.Path, root: pathlib.Path) -> list[dict]:
+    """argparse subcommands: `sub.add_parser("name")`, also inside `for name in ("a", "b"): sub.add_parser(name)`.
+    The entry's line is the `if args.cmd == "name"` branch that runs it when there is one, else the add_parser line."""
+    rel, program = str(path.relative_to(root)), f"python {path.relative_to(root)}"
+    loops: dict[int, tuple[str, list[str]]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.For) and isinstance(node.target, ast.Name) and isinstance(node.iter, (ast.Tuple, ast.List)):
+            names = [e.value for e in node.iter.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+            for inner in ast.walk(node):
+                loops[id(inner)] = (node.target.id, names)
+    branches: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.left, ast.Attribute) and node.left.attr == "cmd":
+            right = node.comparators[0]
+            values = [right] if isinstance(right, ast.Constant) else list(getattr(right, "elts", []))
+            for value in values:
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    branches.setdefault(value.value, node.lineno)
+    found = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_parser" and node.args):
+            continue
+        arg = node.args[0]
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            names = [arg.value]
+        elif isinstance(arg, ast.Name) and id(node) in loops and loops[id(node)][0] == arg.id:
+            names = loops[id(node)][1]
+        else:
+            continue
+        for name in names:
+            found.append({"id": f"{program} {name}", "kind": "command", "handler": "main", "file": rel,
+                          "line": branches.get(name, node.lineno), "doc": ""})
+    return sorted(found, key=lambda e: e["line"])
 
 
 def run_scripts(folder: pathlib.Path, root: pathlib.Path) -> list[dict]:
