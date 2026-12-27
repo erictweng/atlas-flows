@@ -45,7 +45,7 @@ def patch_viewer(tool: pathlib.Path) -> None:
                      "Check out the Atlas commit named in the README, or update the anchors in build_map.py.")
         html = html.replace(old, new)
 
-    swap("</style>", (ADDON / "search.css").read_text() + "</style>")
+    swap("</style>", (ADDON / "search.css").read_text() + (ADDON / "layout.css").read_text() + "</style>")
     swap(
         '<div id="tip"></div>',
         '<div id="tip"></div>\n<div id="find" role="search"><div class="bar"><input id="findI" type="search" autocomplete="off" '
@@ -77,8 +77,10 @@ def patch_viewer(tool: pathlib.Path) -> None:
          "    labelGap(n.children || [], rs);\n    for (const r of rs) { w = Math.max(w, r.x + r.w + 18); h = Math.max(h, r.y + r.h + 18); }")
     # Boxes of a proposal (planned, not built) are drawn dashed.
     swap('${sel === id ? " sel" : ""}`;', '${sel === id ? " sel" : ""}${proposalOf(id) ? " prop" : ""}`;')
-    swap("(async () => {\n  pos = await layout();", "\n".join((ADDON / f).read_text() for f in ("fit.js", "map-addon.js", "proposals.js", "timelapse.js"))
+    swap("(async () => {\n  pos = await layout();", "\n".join((ADDON / f).read_text() for f in ("fit.js", "map-addon.js", "proposals.js", "timelapse.js", "layout.js"))
          + "\n(async () => {\n  pos = await layout();")
+    # Fit, the 0 key and the first view fill the part of the window the flows sidebar and panel leave free (layout.js).
+    swap("const fitAll = () => { const r = pos.get(D.root); cam = fitTo(r, 30, 1.2); applyCam(true); };", "const fitAll = () => fitMap();")
     viewer.write_text(html)
 
     # The build copies only fields it knows: let boxes carry `direction` (layout), `ref` (file:line) and

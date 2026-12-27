@@ -20,7 +20,7 @@ const errors = []; page.on("pageerror", (e) => errors.push(String(e)));
 await page.goto("file://" + path.resolve(file));
 await page.waitForTimeout(3500);
 if (!(await page.evaluate(() => !!window.__timelapse))) { console.error("this map has no time-lapse: build it with --timelapse"); process.exit(2); }
-await page.locator("#tlB").click(); await page.waitForTimeout(1500);
+await page.locator("#more").click(); await page.locator("#tlB").click(); await page.waitForTimeout(1500);
 const steps = await page.evaluate(() => window.__timelapse.steps);
 
 const ffmpeg = spawn("ffmpeg", ["-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(fps), "-i", "-",

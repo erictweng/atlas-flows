@@ -4,13 +4,12 @@
 // A flow is one entry point traced to where it ends (FLOWS, written by reading the code and checked line by line).
 const findIn = document.getElementById("findI"), findOut = document.getElementById("findR"), codeBox = document.getElementById("code");
 const codeT = document.getElementById("codeT"), codeM = document.getElementById("codeM"), codeN = document.getElementById("codeN"), codeB = document.getElementById("codeB");
-const flowsBtn = document.getElementById("flowsB");
 const TRACES = (typeof FLOWS !== "undefined" && FLOWS) || [];
 const fileId = (path) => "f:" + path;
 const KIND = { file: "File", table: "Table", group: "Group", container: "Group", system: "System", actor: "People", external: "Outside service", datastore: "Database", outside: "Group" };
 const REVIEWED = { ok: "Checked against the code by a second reader", fixed: "Corrected by a second reader", flagged: "Flagged by a second reader" };
 const LAYER = { screen: "Screen", client: "Web app", gate: "Login gate", route: "API route", service: "Rules", store: "Storage code", database: "Database", outside: "Outside service", command: "Command" };
-let found = new Set(), results = [], cursor = -1, flow = null, flowAt = 0;
+let found = new Set(), results = [], cursor = -1, flow = null, flowAt = 0, flowHinted = false;
 const settle = async () => { while (busy) await new Promise((done) => setTimeout(done, 60)); };
 const shortPath = (path) => path.split("/").slice(-2).join("/");
 
@@ -29,32 +28,40 @@ function markFound() {
     el.classList.toggle("found", found.has(id)); el.classList.toggle("now", id === now); el.classList.toggle("end", ends.has(id) && !numbers.has(id));
     if (numbers.has(id)) { const list = numbers.get(id); el.dataset.flow = list.length > 4 ? `${list[0]} … ${list[list.length - 1]}  (${list.length} steps)` : list.join(" · "); } else if (ends.has(id)) el.dataset.flow = "ends here"; else delete el.dataset.flow;
   }
+  document.body.classList.toggle("flowing", !!flow); // the boxes a flow doesn't touch fade (layout.css)
+  for (const b of document.querySelectorAll("#sideL button[data-flow]")) b.classList.toggle("cur", !!flow && b.dataset.flow === flow.id);
   markPlanned(); // real boxes a proposal will call: a "used by" marker
   if (window.tlPaint) window.tlPaint(false); // the time-lapse keeps its boxes hidden or ghosted after any repaint
 }
 
 // Open every box on the way down to these ids, then move the camera so they are in view.
-// The part of the screen the panel leaves free: it sits on the right, or along the bottom for a plan's overview.
+// The part of the screen the sidebar and the panel leave free: the flows sidebar on the left (layout.js), the panel
+// on the right, or along the bottom for a plan's overview; the commit history, when shown, along the bottom.
+const sideWidth = () => { const el = document.getElementById("side"); return el && getComputedStyle(el).display !== "none" && !document.body.classList.contains("side-over") ? el.offsetWidth : 0; };
 function freeView() {
-  const on = codeBox.classList.contains("on"), low = on && codeBox.classList.contains("low");
-  return { vw: innerWidth - (on && !low ? codeBox.offsetWidth + 24 : 0), vh: innerHeight - 130 - (low ? codeBox.offsetHeight + 46 : 0), top: low ? 90 : 60 };
+  const on = codeBox.classList.contains("on"), low = on && codeBox.classList.contains("low"), left = sideWidth();
+  const top = low ? 90 : left ? 20 : 66, bottom = document.body.classList.contains("showhist") ? 130 : 64;
+  return { left, top, vw: innerWidth - left - (on && !low ? codeBox.offsetWidth + 24 : 0), vh: innerHeight - top - bottom - (low ? codeBox.offsetHeight + 46 : 0) };
 }
 function boundsOf(ids) {
   const boxes = ids.map((id) => pos.get(id)).filter(Boolean); if (!boxes.length) return null;
   const x0 = Math.min(...boxes.map((r) => r.x)), y0 = Math.min(...boxes.map((r) => r.y));
   return { x: x0, y: y0, w: Math.max(...boxes.map((r) => r.x + r.w)) - x0, h: Math.max(...boxes.map((r) => r.y + r.h)) - y0 };
 }
-async function reveal(ids, select) {
+// While a flow plays, the camera goes to its current step (focusBox), close enough to read; "Whole flow" passes
+// whole=true to see every box the flow touches, however small.
+async function reveal(ids, select, whole = false) {
   ids = ids.filter((id) => N.has(id)); if (!ids.length) return;
   await settle();
   for (const id of ids) for (const above of chains.get(id).slice(0, -1)) open.add(above);
   sel = select && N.has(select) ? select : null;
   document.getElementById("hint").style.opacity = 0;
   await refresh(); markFound();
+  if (flow && !flow.planned && !whole) { focusBox(stepBox(flow.steps[flowAt]) || ids[0]); return; }
   const b = boundsOf(ids); if (!b) return;
-  const { vw, vh, top } = freeView(), pad = codeBox.classList.contains("low") && codeBox.classList.contains("on") ? 70 : 160;
+  const { vw, vh, top, left } = freeView(), pad = codeBox.classList.contains("low") && codeBox.classList.contains("on") ? 70 : 160;
   const k = Math.max(0.2, Math.min(1.05, (vw - pad) / b.w, (vh - pad) / b.h));
-  cam = { k, x: vw / 2 - (b.x + b.w / 2) * k, y: top + vh / 2 - (b.y + b.h / 2) * k };
+  cam = { k, x: left + vw / 2 - (b.x + b.w / 2) * k, y: top + vh / 2 - (b.y + b.h / 2) * k };
   applyCam(true);
 }
 
@@ -123,18 +130,6 @@ function showResults() {
   if (!html) html = `<div class="none">Nothing matches "${esc(text.trim())}"${srcData ? "" : " (the code is still loading)"}.</div>`;
   findOut.innerHTML = html; findOut.classList.add("on"); findOut.scrollTop = 0;
 }
-// Every flow, grouped by area, main flows first.
-function showAllFlows() {
-  results = []; cursor = -1;
-  const areas = [...new Set(TRACES.map((t) => t.area))];
-  const full = TRACES.filter((t) => t.level === "full");
-  let html = `<div class="h">Main flows, traced in full<span>${full.length}</span></div>` + full.map((t) => flowRow(t, "")).join("");
-  for (const area of areas) {
-    const list = TRACES.filter((t) => t.area === area && t.level !== "full"); if (!list.length) continue;
-    html += `<div class="h">${esc(area)}<span>${list.length}</span></div>` + list.map((t) => flowRow(t, "")).join("");
-  }
-  findOut.innerHTML = html; findOut.classList.add("on"); findOut.scrollTop = 0;
-}
 async function pick(action) {
   findOut.classList.remove("on"); findIn.blur();
   if (action.flow) { playFlow(TRACES.find((t) => t.id === action.flow)); return; }
@@ -159,10 +154,6 @@ findIn.addEventListener("keydown", (ev) => {
 });
 findOut.addEventListener("click", (ev) => { const el = ev.target.closest("button"); if (el) pick(results[+el.dataset.i]); });
 stage.addEventListener("pointerdown", () => findOut.classList.remove("on"));
-if (TRACES.length) {
-  flowsBtn.hidden = false; flowsBtn.textContent = `Flows (${TRACES.length})`;
-  flowsBtn.onclick = () => { if (findOut.classList.contains("on") && !findIn.value) findOut.classList.remove("on"); else { findIn.value = ""; showAllFlows(); } };
-}
 
 // What a box uses and what uses it, rolled up to files (or to the box itself for tables and services).
 function neighbours(id) {
@@ -216,7 +207,7 @@ async function playFlow(trace, at = 0) {
   flow = trace; flowAt = at; found = new Set(flowBoxes(trace)); dataOpen = false; detailsOpen = false; whyShown = false;
   await loadSource(); showFlow();
   await reveal([...found], null);
-  flash("The numbers on the map are the steps, start to end. Press Next or the right arrow to walk through. Esc closes the flow.");
+  if (!flowHinted) { flowHinted = true; flash("The numbers on the map are the steps. → or Next walks through, Esc closes."); }
 }
 // A real flow's why: the purpose in one line. Quoted from the repo: a "from file:line" control shows the words and
 // opens that line. Worked out by the tracer: a dashed "inferred" tag, never a source, so it can't pass for a quote.
@@ -241,22 +232,12 @@ function showWhy() {
   codeN.querySelector("span").innerHTML = `Why: <code>${esc(shortPath(spot.file))}:${spot.line}</code>${shown ? "" : " · not on the map, so its code isn't here"}`;
 }
 function showFlow() {
-  const t = flow, step = t.steps[flowAt];
+  const t = flow, step = t.steps[flowAt], n = t.steps.length, real = !t.planned;
   codeBox.classList.remove("ov", "low"); codeBox.dataset.id = ""; codeBox.classList.add("flow", "on");
+  codeBox.classList.toggle("one", real);
   codeT.textContent = t.title;
   const rich = isRich(t), why = t.why, sample = rich && planOf(t.proposal)?.sample;
-  let html = rich
-    ? `<p class="w">Planned flow · not built</p>` + (why?.text ? `<p class="why">${why.user ? `<span class="who">${esc(why.user)}</span>` : ""}${esc(why.text)}${why.assumed ? `<span class="who as" title="${esc(why.assumed)}">assumed</span>` : ""}</p>` : `<p>${esc(t.sentence)}</p>`)
-      + (sample?.name ? `<p class="smp">Sample: ${esc(sample.name)}.${sample.note ? ` ${esc(sample.note)}` : ""}</p>` : "")
-    : t.planned
-    ? `<p class="w">Planned flow · proposal ${esc(t.proposal)} · not built${t.entries.some((e) => !e.startsWith("planned:")) ? ` · uses <span class="mono">${esc(t.entries.join("  +  "))}</span>` : ""}</p><p>${esc(t.sentence)}</p>`
-    : `<p class="w mono">${t.review ? `<span class="vb ${esc(t.review.verdict)}" title="${esc(REVIEWED[t.review.verdict] || "Reviewed")}">${VERDICT[t.review.verdict] || "Reviewed"}</span>` : ""}${esc(t.entries.join("  +  "))}${t.level === "full" ? " · full trace" : ""}</p>${whyLine(t)}<p>${esc(t.sentence)}</p>`;
-  // a real flow keeps its review note with the other details (its verdict badge stays in the line above)
-  const real = !t.planned, review = t.review ? `<p class="rv ${esc(t.review.verdict)}"><b>${REVIEWED[t.review.verdict] || "Reviewed"}</b>${t.review.note ? `: ${esc(t.review.note)}` : ""}</p>` : "";
-  if (!real) html += review;
-  // a step that is not current is its number, layer and sentence, nothing more (a real flow: the file:line and
-  // the like show on the current step only)
-  html += `<ol class="steps${rich ? " rich" : ""}">${t.steps.map((s, i) => `<li data-step="${i}"${i === flowAt ? ' class="cur"' : ""}><b>${i + 1}</b><span><i>${LAYER[s.layer] || esc(s.layer)}</i>${esc(s.does)}${rich || (real && i !== flowAt) ? "" : `<small>${stepWhere(s)}${stepBox(s) ? "" : " · not a box on the map"}</small>`}${stepData(s, i === flowAt)}</span></li>`).join("")}</ol>`;
+  const review = t.review ? `<p class="rv ${esc(t.review.verdict)}"><b>${REVIEWED[t.review.verdict] || "Reviewed"}</b>${t.review.note ? `: ${esc(t.review.note)}` : ""}</p>` : "";
   let ends = "";
   const tables = (t.ends.tables || []).map((x) => (N.has("t:" + x.name) ? `<button type="button" data-go="t:${esc(x.name)}">${esc(x.name)} · ${esc(x.how)}</button>` : `<span>${esc(x.name)} · ${esc(x.how)}</span>`)).join("");
   if (tables) ends += `<div class="c"><span class="l">Tables</span>${tables}</div>`;
@@ -269,15 +250,32 @@ function showFlow() {
     if (t.skipped?.length) ends += `<p><span class="l">Walked past</span>${t.skipped.map(esc).join("; ")}</p>`;
     ends += `</div>`;
   }
-  // a real flow: ends, tables, services, the review note, the test and the failure fold behind one "Show details",
-  // which stays as set while the reader steps
-  html += real ? `<button type="button" class="fold dets" data-details="1" aria-expanded="${detailsOpen}">${detailsOpen ? "Hide details" : "Show details"}</button>`
-    + (detailsOpen ? `<div class="det">${review}${ends}</div>` : "") : ends;
+  let html;
+  if (real) {
+    // A real flow, one step at a time: the why on top, everything else about the flow folded behind Details,
+    // the steps a row of numbers, then the current step alone, large, with its file:line. The code fills the rest.
+    const badge = t.review ? `<span class="vb ${esc(t.review.verdict)}" title="${esc(REVIEWED[t.review.verdict] || "Reviewed")}">${VERDICT[t.review.verdict] || "Reviewed"}</span>` : "";
+    html = whyLine(t)
+      + `<div class="meta">${badge}<button type="button" class="fold dets" data-details="1" aria-expanded="${detailsOpen}">${detailsOpen ? "Hide details" : "Details"}</button></div>`
+      + (detailsOpen ? `<div class="det"><p><span class="l">Runs</span><code>${esc(t.entries.join("  +  "))}</code></p><p><span class="l">Summary</span>${esc(t.sentence)}</p>${review}${ends}</div>` : "")
+      + `<ol class="rail" aria-label="Steps">${t.steps.map((s, i) => `<li data-step="${i}" class="${i === flowAt ? "cur" : i < flowAt ? "done" : ""}"><button type="button" title="${i + 1}. ${esc(s.does)}" aria-label="Step ${i + 1}: ${esc(s.does)}"${i === flowAt ? ' aria-current="step"' : ""}>${i + 1}</button></li>`).join("")}</ol>`
+      + `<div class="now"><p class="k">Step ${flowAt + 1} of ${n} · ${LAYER[step.layer] || esc(step.layer)}</p><p class="does">${esc(step.does)}</p><small>${stepWhere(step)}${stepBox(step) ? "" : " · not a box on the map"}</small>${stepData(step, true)}</div>`;
+  } else {
+    html = rich
+      ? `<p class="w">Planned flow · not built</p>` + (why?.text ? `<p class="why">${why.user ? `<span class="who">${esc(why.user)}</span>` : ""}${esc(why.text)}${why.assumed ? `<span class="who as" title="${esc(why.assumed)}">assumed</span>` : ""}</p>` : `<p>${esc(t.sentence)}</p>`)
+        + (sample?.name ? `<p class="smp">Sample: ${esc(sample.name)}.${sample.note ? ` ${esc(sample.note)}` : ""}</p>` : "")
+      : `<p class="w">Planned flow · proposal ${esc(t.proposal)} · not built${t.entries.some((e) => !e.startsWith("planned:")) ? ` · uses <span class="mono">${esc(t.entries.join("  +  "))}</span>` : ""}</p><p>${esc(t.sentence)}</p>`;
+    html += review;
+    html += `<ol class="steps${rich ? " rich" : ""}">${t.steps.map((s, i) => `<li data-step="${i}"${i === flowAt ? ' class="cur"' : ""}><b>${i + 1}</b><span><i>${LAYER[s.layer] || esc(s.layer)}</i>${esc(s.does)}${rich ? "" : `<small>${stepWhere(s)}${stepBox(s) ? "" : " · not a box on the map"}</small>`}${stepData(s, i === flowAt)}</span></li>`).join("")}</ol>`;
+    html += ends;
+  }
   codeM.innerHTML = html;
-  codeN.innerHTML = `<button type="button" data-nav="-1"${flowAt ? "" : " disabled"}>← Back</button><span>Step ${flowAt + 1} of ${t.steps.length} · ${step.planned ? "planned: no code yet" : step.contract ? "from the API's contract" : `<code>${esc(shortPath(step.file))}:${step.line}</code>`}</span><button type="button" data-whole="1">Whole flow</button><button type="button" data-nav="1"${flowAt < t.steps.length - 1 ? "" : " disabled"}>Next →</button>`;
+  const where = step.planned ? "planned: no code yet" : step.contract ? "from the API's contract" : `<code>${esc(shortPath(step.file))}:${step.line}</code>`;
+  codeN.innerHTML = `<button type="button" data-nav="-1"${flowAt ? "" : " disabled"} aria-label="Back">←</button><span>${real ? `${flowAt + 1} / ${n}` : `Step ${flowAt + 1} of ${n} · ${where}`}</span><button type="button" data-whole="1">Whole flow</button><button type="button" data-nav="1"${flowAt < n - 1 ? "" : " disabled"}>Next →</button>`;
   codeAt(step);
+  if (real) return;
   const current = codeM.querySelector("li.cur");
-  if (current) { const top = current.offsetTop - codeM.offsetTop; codeM.scrollTop = !t.planned && top + current.offsetHeight + 8 <= codeM.clientHeight ? 0 : Math.max(0, top - 60); } // a real flow keeps its why in view while the step fits below it
+  if (current) { const top = current.offsetTop - codeM.offsetTop; codeM.scrollTop = top + current.offsetHeight + 8 <= codeM.clientHeight ? 0 : Math.max(0, top - 60); }
 }
 // Bring the current step's box to the middle of the free part of the screen, close enough to read.
 // The whole flow stays in view when it is still readable at that size; else this step with the one before it,
@@ -285,25 +283,25 @@ function showFlow() {
 const READABLE = 0.7, PAIR = 0.4;
 function focusBox(id) {
   const r = id && pos.get(id); if (!r) return;
-  const { vw, vh } = freeView(), last = flow && flowAt ? stepBox(flow.steps[flowAt - 1]) : null;
+  const { vw, vh, top, left } = freeView(), last = flow && flowAt ? stepBox(flow.steps[flowAt - 1]) : null;
   for (const [ids, least] of [[[...found], READABLE], [last && last !== id ? [last, id] : null, PAIR]]) {
     const b = ids && ids.includes(id) && boundsOf(ids); if (!b) continue;
     const fit = Math.min(1.05, (vw - 120) / b.w, (vh - 120) / b.h); if (fit < least) continue;
-    cam = { k: fit, x: vw / 2 - (b.x + b.w / 2) * fit, y: 60 + vh / 2 - (b.y + b.h / 2) * fit }; applyCam(true); return;
+    cam = { k: fit, x: left + vw / 2 - (b.x + b.w / 2) * fit, y: top + vh / 2 - (b.y + b.h / 2) * fit }; applyCam(true); return;
   }
   const k = Math.min(1.05, Math.max(cam.k, 0.8, Math.min(1.05, (vw - 200) / r.w > 1.05 ? 0.8 : 0)));
   const fits = r.w * k < vw - 80 && r.h * k < vh - 80, zoom = fits ? k : Math.max(0.2, Math.min((vw - 80) / r.w, (vh - 80) / r.h));
-  cam = { k: zoom, x: vw / 2 - (r.x + r.w / 2) * zoom, y: 60 + vh / 2 - (r.y + r.h / 2) * zoom }; applyCam(true);
+  cam = { k: zoom, x: left + vw / 2 - (r.x + r.w / 2) * zoom, y: top + vh / 2 - (r.y + r.h / 2) * zoom }; applyCam(true);
 }
 function goStep(i) { if (!flow) return; flowAt = Math.max(0, Math.min(flow.steps.length - 1, i)); showFlow(); markFound(); focusBox(stepBox(flow.steps[flowAt])); }
-function endFlow() { flow = null; found = new Set(); codeBox.classList.remove("on", "flow"); markFound(); }
+function endFlow() { flow = null; found = new Set(); codeBox.classList.remove("on", "flow", "one"); markFound(); }
 codeN.addEventListener("click", (ev) => {
   const el = ev.target.closest("button"); if (!el || !flow) return;
-  if (el.dataset.whole) reveal([...found], null); else goStep(flowAt + +el.dataset.nav);
+  if (el.dataset.whole) reveal([...found], null, true); else goStep(flowAt + +el.dataset.nav);
 });
 codeM.addEventListener("click", async (ev) => {
   if (ev.target.closest("button[data-fold]")) { dataOpen = !dataOpen; showFlow(); return; } // "Show data": stays as set while the reader steps
-  if (ev.target.closest("button[data-details]")) { detailsOpen = !detailsOpen; const top = codeM.scrollTop; showFlow(); codeM.scrollTop = detailsOpen ? codeM.scrollHeight : top; return; } // "Show details": the same
+  if (ev.target.closest("button[data-details]")) { detailsOpen = !detailsOpen; const top = codeM.scrollTop; showFlow(); codeM.scrollTop = flow && !flow.planned ? 0 : detailsOpen ? codeM.scrollHeight : top; return; } // "Show details": the same
   if (ev.target.closest("button[data-why]")) { showWhy(); return; }
   const stepEl = ev.target.closest("li[data-step]"); if (stepEl) { if (ev.target.closest(".dat") && +stepEl.dataset.step === flowAt) return; goStep(+stepEl.dataset.step); return; }
   const el = ev.target.closest("button"); if (!el) return;
@@ -322,4 +320,4 @@ addEventListener("keydown", (ev) => {
   if (flow && (ev.key === "ArrowRight" || ev.key === "ArrowLeft")) { ev.preventDefault(); goStep(flowAt + (ev.key === "ArrowRight" ? 1 : -1)); return; }
   if (ev.key === "/" || ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k")) { ev.preventDefault(); findIn.focus(); findIn.select(); }
 });
-document.getElementById("reset").addEventListener("click", () => { flow = null; found = new Set(); codeBox.classList.remove("on", "flow"); });
+document.getElementById("reset").addEventListener("click", () => { flow = null; found = new Set(); codeBox.classList.remove("on", "flow", "one"); markFound(); });

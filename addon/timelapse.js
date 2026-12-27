@@ -209,7 +209,7 @@ if (TL_DATA) {
     if (b.dataset.file) { pause(); const id = fileId(b.dataset.file); if (typeof viewCode === "function") viewCode(id); return; }
     if (b.classList.contains("tl")) {
       const at = (D.history?.commits || []).findIndex((c) => c.sh === F[TL.at].sha);
-      await exit(); if (at > -1 && typeof setSpan === "function") setSpan(at, at); else flash("This commit isn't in the page's commit timeline.");
+      await exit(); if (at > -1 && typeof setSpan === "function") { document.body.classList.add("showhist"); setSpan(at, at); } else flash("This commit isn't in the page's commit timeline.");
     }
   });
   function toggleSide(on = !side.classList.contains("on")) {

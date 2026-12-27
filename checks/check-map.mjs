@@ -49,7 +49,9 @@ await shot("1-top");
 const target = await page.evaluate(() => DATA.nodes.find((n) => n.kind === "file" && n.lines > 30) || DATA.nodes.find((n) => n.kind === "file"));
 await page.keyboard.press("/");
 await input.fill(target.name.split("/").pop());
-const row = list.locator("button", { hasText: target.path }).first();
+// The file's own row (its path alone in a <small>), not a flow row whose command merely contains the name (e.g. "python build.py").
+const exact = new RegExp(`^${target.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+const row = list.locator("button").filter({ has: page.locator("small", { hasText: exact }) }).first();
 await row.waitFor();
 await row.click();
 await page.waitForTimeout(1800);
@@ -63,9 +65,8 @@ await page.keyboard.press("Escape");
 // 3. Flows, when the file has them.
 const total = await page.evaluate(() => (typeof FLOWS !== "undefined" && FLOWS ? FLOWS.length : 0));
 if (total) {
-  await page.locator("#flowsB").click();
-  check("the Flows button lists every flow", (await list.locator("button").count()) === total, `${total} flows`);
-  await page.locator("#flowsB").click();
+  const sided = await page.evaluate(() => !!document.getElementById("side"));
+  if (sided) check("the sidebar lists every flow", (await page.locator("#sideL button[data-flow]").count()) === total, `${total} flows`);
   const first = await page.evaluate(() => (FLOWS.find((t) => t.level === "full") || FLOWS[0]).title);
   await input.fill(first);
   await list.locator("button").first().waitFor();
@@ -75,7 +76,7 @@ if (total) {
   // as many numbered boxes as the flow touches places (a one-file repo's flows touch one); always at least one
   const places = await page.evaluate((title) => new Set(FLOWS.find((t) => t.title === title).steps.map((s) => s.file).filter((f) => DATA.nodes.some((n) => n.kind === "file" && n.path === f))).size, first);
   check("playing a flow numbers its boxes on the map", badges >= Math.min(2, places) && badges >= 1, `${first}: ${badges} boxes marked, ${places} places in the flow`);
-  check("the flow panel lists the steps", (await panel.locator(".steps li").count()) >= 3);
+  check("the flow panel lists the steps", (await panel.locator(".steps li, .rail li").count()) >= 3);
   await shot("3-flow");
   await page.keyboard.press("Escape");
   const bad = await page.evaluate(async () => {
@@ -83,11 +84,9 @@ if (total) {
     const squash = (s) => s.replace(/\s+/g, " ").trim();
     const problems = [];
     for (const t of FLOWS) {
-      document.getElementById("findI").value = "";
-      document.getElementById("flowsB").click(); await wait(20);
-      const row = [...document.querySelectorAll("#findR button")].find((b) => b.querySelector("b").textContent === t.title && b.innerText.includes(t.entries[0] || ""));
-      if (!row) { problems.push(`${t.id}: not in the list`); continue; }
-      row.click(); await wait(700);
+      const row = document.querySelector(`#sideL button[data-flow="${CSS.escape(t.id)}"]`);
+      if (row) row.click(); else if (document.getElementById("side")) { problems.push(`${t.id}: not in the sidebar`); continue; } else await window.__plans.play(t.id, 0);
+      await wait(700);
       for (let i = 0; i < t.steps.length; i++) {
         const at = document.querySelector("#codeB div.at");
         if (t.steps[i].planned) { // a planned step has no code: it shows its spec words, and no code line at all
@@ -112,19 +111,22 @@ if (total) {
       const out = { why: [], whyN: 0, quoted: 0, inferred: 0, offMap: [], steps: [], stepN: 0, most: 0, fold: [], badge: [], badgeN: 0, flagged: 0 };
       const onPage = new Set(Object.entries(await (await fetch("source.json")).json()).filter(([, s]) => s?.t).map(([f]) => f));
       const real = FLOWS.filter((t) => !t.planned), M = () => document.getElementById("codeM");
-      // the Flows list: each real flow's why under its title, an inferred one tagged
-      document.getElementById("findI").value = ""; document.getElementById("flowsB").click(); await wait(30);
-      const rows = [...document.querySelectorAll("#findR button")];
+      // the sidebar: each real flow's why under its title, an inferred one tagged; nothing else until it is picked
+      const rowOf = (t) => document.querySelector(`#sideL button[data-flow="${CSS.escape(t.id)}"]`);
       for (const t of real.filter((t) => t.why?.text)) {
-        const row = rows.find((b) => b.querySelector("b")?.textContent === t.title && b.innerText.includes(t.entries[0] || "")), small = row?.querySelector("small.why");
-        if (!small || !small.textContent.includes(t.why.text)) out.why.push(`${t.id}: no why under its title in the Flows list`);
-        else if (!!t.why.inferred !== !!small.querySelector("i.inf")) out.why.push(`${t.id}: the Flows list ${t.why.inferred ? "doesn't say" : "says"} inferred`);
+        const small = rowOf(t)?.querySelector("small.why");
+        if (!small || !small.textContent.includes(t.why.text)) out.why.push(`${t.id}: no why under its title in the sidebar`);
+        else if (!!t.why.inferred !== !!small.querySelector("i.inf")) out.why.push(`${t.id}: the sidebar ${t.why.inferred ? "doesn't say" : "says"} inferred`);
       }
-      for (const t of real.filter((t) => !t.why?.text)) { const row = rows.find((b) => b.querySelector("b")?.textContent === t.title && b.innerText.includes(t.entries[0] || "")); if (row?.querySelector("small.why")) out.why.push(`${t.id}: has no why, yet the list shows one`); }
-      document.getElementById("flowsB").click(); await wait(20);
+      for (const t of real.filter((t) => !t.why?.text)) if (rowOf(t)?.querySelector("small.why")) out.why.push(`${t.id}: has no why, yet the sidebar shows one`);
+      for (const t of real) {
+        const row = rowOf(t); if (!row) { out.why.push(`${t.id}: not in the sidebar`); continue; }
+        if (row.innerText.includes(t.entries[0] || "\u0000") || row.innerText.includes(t.sentence)) out.why.push(`${t.id}: the sidebar shows its command or summary before it is picked`);
+        if ((t.review?.verdict === "flagged") !== !!row.querySelector("i.dot")) out.why.push(`${t.id}: the sidebar's flagged dot is ${t.review?.verdict === "flagged" ? "missing" : "on a flow that isn't flagged"}`);
+      }
       for (const t of real) {
         await api.play(t.id, 0); await wait(60);
-        const why = M().querySelector("p.why"), sentence = [...M().querySelectorAll(":scope > p")].find((p) => p.textContent === t.sentence), list = M().querySelector("ol.steps");
+        const why = M().querySelector("p.why"), sentence = [...M().querySelectorAll(":scope > p")].find((p) => p.textContent === t.sentence), list = M().querySelector("ol.rail");
         if (t.why?.text) {
           out.whyN++;
           const first = [...M().children].find((e) => !e.classList.contains("w"));
@@ -147,18 +149,21 @@ if (total) {
             }
           }
         } else if (why) out.why.push(`${t.id}: has no why, yet its panel shows one`);
-        // with details folded: a step that is not current is its number, layer and sentence, no file:line
+        // with details folded: one step at a time. The steps are a row of numbers (each one only its number, the
+        // current one marked); the current step alone shows its sentence and file:line.
         for (const i of [...new Set([0, Math.min(1, t.steps.length - 1)])]) {
           api.go(i); await wait(30);
           if (api.details()) out.steps.push(`${t.id}: details open before they are pressed`);
-          [...M().querySelectorAll("ol.steps > li")].forEach((li, k) => {
-            if (k === i) { if (!t.steps[k].contract && !t.steps[k].planned && !li.querySelector("small")?.textContent.includes(`:${t.steps[k].line}`)) out.steps.push(`${t.id} step ${k + 1}: the current step lost its file:line`); return; }
-            // the number and layer label are fixed; what may not grow past the trace's own 22-word sentence is the rest
-            const rest = [...(li.querySelector(":scope > span")?.childNodes || [])].filter((n) => n.nodeName !== "I").map((n) => n.textContent).join(" ");
-            out.stepN++; const n = words(rest); out.most = Math.max(out.most, n);
-            if (n > 22) out.steps.push(`${t.id} step ${k + 1}: ${n} words besides its number and layer while not current`);
-            if (fileLine.test(li.innerText.replace(t.steps[k].does, "")) || li.querySelector("small")) out.steps.push(`${t.id} step ${k + 1}: shows its file:line while not current`);
+          const rail = [...M().querySelectorAll("ol.rail > li")], now = M().querySelector(".now");
+          if (rail.length !== t.steps.length) out.steps.push(`${t.id}: ${rail.length} numbers for ${t.steps.length} steps`);
+          rail.forEach((li, k) => {
+            out.stepN++; out.most = Math.max(out.most, words(li.innerText) - 1);
+            if (squash(li.innerText) !== String(k + 1)) out.steps.push(`${t.id} step ${k + 1}: its number shows more than the number`);
+            if (li.classList.contains("cur") !== (k === i)) out.steps.push(`${t.id} step ${k + 1}: the current-step mark is wrong`);
           });
+          if (!now || !now.querySelector("p.does")?.textContent.includes(t.steps[i].does)) out.steps.push(`${t.id} step ${i + 1}: the current step's sentence isn't shown`);
+          else if (!t.steps[i].contract && !t.steps[i].planned && !now.querySelector(":scope > small")?.textContent.includes(`:${t.steps[i].line}`)) out.steps.push(`${t.id} step ${i + 1}: the current step lost its file:line`);
+          if (M().querySelectorAll(".now").length !== 1) out.steps.push(`${t.id}: more than one step shown in full`);
         }
         // the review badge stays visible with details folded
         if (t.review) {
@@ -188,12 +193,54 @@ if (total) {
       document.getElementById("codeX").click();
       return out;
     });
-    if (Rl.whyN) check(`every real flow with a why shows it at the top and in the Flows list; quoted ones open their line, inferred ones say so (${Rl.quoted} quoted, ${Rl.inferred} inferred${Rl.offMap.length ? `; ${Rl.offMap.length} sources not on the map, quote only: ${Rl.offMap.join(", ")}` : ""})`, Rl.why.length === 0, Rl.why.slice(0, 3).join("; "));
+    if (Rl.whyN) check(`every real flow with a why shows it at the top and in the sidebar; quoted ones open their line, inferred ones say so (${Rl.quoted} quoted, ${Rl.inferred} inferred${Rl.offMap.length ? `; ${Rl.offMap.length} sources not on the map, quote only: ${Rl.offMap.join(", ")}` : ""})`, Rl.why.length === 0, Rl.why.slice(0, 3).join("; "));
     else check("a real flow with no why shows none (no flow here carries one)", Rl.why.length === 0, Rl.why.slice(0, 3).join("; "));
-    check(`details folded: a step that is not current is its number, layer and sentence: at most 22 words besides number and layer, no file:line (${Rl.stepN} steps, most ${Rl.most} words)`, Rl.steps.length === 0 && Rl.stepN > 0, Rl.steps.slice(0, 3).join("; "));
+    check(`one step at a time: the steps are a row of numbers, only the current one shows its sentence and file:line (${Rl.stepN} numbers checked)`, Rl.steps.length === 0 && Rl.stepN > 0, Rl.steps.slice(0, 3).join("; "));
     check("Show details opens and folds a real flow's details, and stays as set while stepping", Rl.fold.length === 0, Rl.fold.join("; "));
     check(`the review badge stays visible with details folded (${Rl.badgeN} reviewed, ${Rl.flagged} flagged)`, Rl.badge.length === 0, Rl.badge.slice(0, 3).join("; "));
   }
+}
+
+// 3c. The layout: a few controls (the rest behind ⋯), the commit history hidden until asked for, the first view
+//     filling the free part of the window, and a playing flow fading what it doesn't touch.
+{
+  await page.reload(); await page.waitForTimeout(3500);
+  const L = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)), out = [], vis = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+    const shown = [...document.querySelectorAll("#ui > *")].filter(vis).map((e) => e.id);
+    if (shown.join(",") !== "zout,zin,fit,more") out.push(`the controls are ${shown.join(", ")}, not − + Fit ⋯`);
+    const side = document.getElementById("side"), left = side && vis(side) ? side.offsetWidth : 0;
+    const boxes = [...document.querySelectorAll(".n")].map((n) => n.getBoundingClientRect()).filter((b) => b.width);
+    const x0 = Math.min(...boxes.map((b) => b.left)), x1 = Math.max(...boxes.map((b) => b.right)), y0 = Math.min(...boxes.map((b) => b.top)), y1 = Math.max(...boxes.map((b) => b.bottom));
+    const fw = innerWidth - left, fh = innerHeight - (left ? 84 : 130), fill = Math.max((x1 - x0) / fw, (y1 - y0) / fh);
+    if (fill < 0.8) out.push(`the first view fills ${Math.round(fill * 100)}% of the free window`);
+    if (x0 < left - 2) out.push("the first view starts under the sidebar");
+    const tl = document.getElementById("tl"), hb = document.getElementById("histB");
+    if (vis(tl)) out.push("the commit history shows before it is asked for");
+    const more = document.getElementById("more"); more.click(); await wait(60);
+    const menu = document.getElementById("moreM");
+    if (!vis(menu) || !["theme", "tidy", "reset"].every((id) => menu.contains(document.getElementById(id)))) out.push("⋯ doesn't open a menu with Theme, Tidy and Close all");
+    if (hb) { hb.click(); await wait(60); if (!vis(tl)) out.push("Commit history doesn't show the history"); more.click(); await wait(30); hb.click(); await wait(30); if (vis(tl)) out.push("the history doesn't hide again"); }
+    else { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(30); }
+    if (vis(menu)) out.push("the menu stays open after a choice or Esc");
+    const real = (typeof FLOWS !== "undefined" && FLOWS || []).filter((t) => !t.planned), t = real.find((x) => new Set(x.steps.map((s) => s.file)).size > 1) || real[0];
+    let note = `${Math.round(fill * 100)}% filled`;
+    if (t) {
+      document.querySelector(`#sideL button[data-flow="${CSS.escape(t.id)}"]`)?.click(); await wait(1500);
+      if (!document.body.classList.contains("flowing")) out.push("playing a flow doesn't fade the rest of the map");
+      const faded = [...document.querySelectorAll(".n:not(.found):not(.open):not(.now)")].filter((n) => +getComputedStyle(n).opacity < 0.5).length;
+      const lit = [...document.querySelectorAll(".n.found")].filter((n) => +getComputedStyle(n).opacity > 0.9).length;
+      if (!lit) out.push("the flow's own boxes are faded too");
+      const cur = document.querySelector(".n.now")?.getBoundingClientRect(), panel = document.getElementById("code").getBoundingClientRect();
+      if (cur && (cur.left < left - 2 || cur.right > panel.left + 2 || cur.top < 0 || cur.bottom > innerHeight)) out.push("the current step's box is off the free part of the screen");
+      if (!document.querySelector("#sideL button.cur")) out.push("the sidebar doesn't mark the flow being played");
+      note += `; ${t.id}: ${lit} boxes lit, ${faded} faded`;
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await wait(60);
+      if (document.body.classList.contains("flowing")) out.push("Esc leaves the map faded");
+    }
+    return { out, note };
+  });
+  check(`the layout: − + Fit ⋯, history hidden until asked, the first view filling the window, a flow fading the rest (${L.note})`, L.out.length === 0, L.out.slice(0, 3).join("; "));
 }
 
 // 4. The time-lapse, when the file has one.
@@ -202,7 +249,7 @@ if (await page.evaluate(() => !!window.__timelapse)) {
   const steps = await T(() => window.__timelapse.steps), edgesBefore = await T(() => DATA.edges.length);
   const sizes = () => T(() => { document.getAnimations().forEach((a) => a.finish()); return [...document.querySelectorAll(".n")].map((e) => `${e.dataset.id}:${e.style.left},${e.style.top},${e.style.width},${e.style.height}`).sort().join("|"); });
   const sizesIn = await sizes();
-  await page.locator("#tlB").click(); await page.waitForTimeout(1500);
+  await page.locator("#more").click(); await page.locator("#tlB").click(); await page.waitForTimeout(1500);
   const intro = await T(() => document.getElementById("tlxCard").classList.contains("on") && document.getElementById("tlxCard").textContent);
   check("entering shows the opening card", !!intro && intro.includes("merged PRs"), String(intro).slice(0, 80));
   const boxes = await T(() => document.querySelectorAll(".n").length);
@@ -260,7 +307,7 @@ if (await page.evaluate(() => !!window.__timelapse)) {
     return { rows, shown, hist: document.body.classList.contains("hist") && !document.body.classList.contains("tlx") }; });
   check("Changes lists the PR's files, and opens it in the commit timeline", opened.shown && opened.rows > 0 && opened.hist, JSON.stringify(opened));
   await page.keyboard.press("Escape"); await page.waitForTimeout(400);
-  await page.locator("#tlB").click(); await page.waitForTimeout(1200);
+  await page.locator("#more").click(); await page.locator("#tlB").click(); await page.waitForTimeout(1200);
   await page.keyboard.press("Escape"); await page.waitForTimeout(1200);
   const back = await T(() => ({ edges: DATA.edges.length, hidden: document.querySelectorAll(".n.tl-off,.n.tl-ghost").length, bar: getComputedStyle(document.getElementById("tlx")).display }));
   const sizesOut = await sizes();
