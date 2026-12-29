@@ -1,0 +1,109 @@
+/* ---- Page layout (local add-on): flows sidebar, few controls, a calmer map (layout.js) ---- */
+/* Type: 12px small, 14px body, 17px titles. One accent (--acc). */
+:root{--side:300px}
+
+/* A calmer map: one thin border, no stacked-paper edge, lighter arrows and arrow labels. */
+.n{border:1px solid color-mix(in srgb,var(--line) 24%,transparent);border-radius:10px;box-shadow:none}
+.n.can{box-shadow:none;border-color:color-mix(in srgb,var(--line) 34%,transparent)}
+.n.open{border-color:color-mix(in srgb,var(--line) 16%,transparent)}
+.n b{letter-spacing:0}
+.n.open > b{color:var(--mute)}
+.k-datastore{border-width:1px}
+.k-external{border-style:dashed}
+.e{stroke-opacity:.22}
+.e.hot{stroke-opacity:.75}
+.lb rect{stroke:none;opacity:.92}
+.lb text{fill:var(--mute);font:500 12px Inter,sans-serif}
+.n[data-flow]::after{font:600 12px/1 Inter,sans-serif;padding:4px 7px;top:-11px;left:-8px}
+.n.now{outline:2px solid var(--acc);outline-offset:3px}
+/* while a flow plays, what it doesn't touch fades */
+.flowing .n:not(.found):not(.open):not(.now){opacity:.22}
+.flowing .n.open:not(.found){border-color:color-mix(in srgb,var(--line) 8%,transparent)}
+.flowing .n.open:not(.found) > b,.flowing .n.open:not(.found) > .s{opacity:.45}
+.flowing .e:not(.hot){stroke-opacity:.06}
+.flowing .lb:not(.hot){opacity:.18}
+
+/* The flows sidebar. */
+#side{position:fixed;left:0;top:0;bottom:0;width:var(--side);z-index:18;background:var(--card);border-right:1px solid color-mix(in srgb,var(--line) 14%,transparent);display:flex;flex-direction:column}
+#side .hd{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:18px 18px 10px}
+#side .hd b{font:600 17px/1.2 Inter,sans-serif;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#side .hd span{flex:none;font-size:12px;color:var(--mute)}
+#sideF{padding:0 14px 8px;position:relative}
+.side #find{position:static;width:auto}
+.side #find .bar{gap:6px}
+.side #findI{height:36px;font:400 14px Inter,sans-serif;border-radius:8px;box-shadow:none;background:color-mix(in srgb,var(--tint) 4%,var(--bg));border-color:color-mix(in srgb,var(--line) 16%,transparent)}
+.side #findR{position:absolute;left:14px;top:42px;width:min(480px,calc(100vw - 28px));z-index:30}
+.side #flowsB{display:none}
+#sideL{flex:1;overflow:auto;padding:4px 8px 24px}
+#sideL h4{margin:16px 10px 4px;font:600 12px/1 Inter,sans-serif;color:var(--mute)}
+#sideL button{display:block;width:100%;text-align:left;border:0;background:none;color:var(--ink);padding:8px 10px;border-radius:8px;cursor:pointer;font:inherit}
+#sideL button:hover{background:color-mix(in srgb,var(--tint) 5%,transparent)}
+#sideL button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
+#sideL button.cur{background:color-mix(in srgb,var(--acc) 12%,transparent)}
+#sideL button b{display:flex;align-items:center;gap:6px;font:500 14px/1.3 Inter,sans-serif}
+#sideL button small.why{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:2px;font:400 12px/1.4 Inter,sans-serif;color:var(--mute)}
+#sideL button small.why i.inf{font-style:normal;margin-left:4px;padding:0 4px;border:1px dashed color-mix(in srgb,var(--line) 35%,transparent);border-radius:5px}
+#sideL i.dot{flex:none;width:7px;height:7px;border-radius:50%;background:#d08700;display:inline-block}
+#sideL i.plan{font-style:normal;font-size:12px;font-weight:500;color:var(--mute)}
+.side #hint{left:calc(var(--side) + 20px)}
+.side #plans{left:calc(var(--side) + 16px);top:16px}
+.side #tl{left:calc(var(--side) + 16px)}
+.side #cap{left:calc(var(--side) + 16px)}
+.tlx #side{display:none}
+/* narrow screens: the sidebar folds away; the Flows button lays it over the map */
+@media (max-width:760px){
+  .side #find{position:fixed;left:12px;top:12px;width:calc(100vw - 24px)}
+  .side #flowsB{display:block}
+  .side #findR{left:0;top:44px;width:100%}
+  #side{left:-340px;transition:left .2s ease;width:min(320px,86vw);box-shadow:none;padding-top:58px}
+  .side-open #side{left:0;box-shadow:0 10px 40px rgb(0 0 0/.18)}
+  .side #hint,.side #tl,.side #cap{left:12px}
+  .side #code{top:64px}
+}
+
+/* The controls: − + Fit ⋯ ; the commit history only when asked for. */
+#ui{gap:6px}
+#ui button{min-height:34px;min-width:34px;padding:0 10px;font:500 14px Inter,sans-serif;border-radius:8px}
+#moreM{display:none;position:fixed;right:16px;bottom:58px;z-index:40;background:var(--card);border:1px solid color-mix(in srgb,var(--line) 18%,transparent);border-radius:10px;padding:6px;box-shadow:0 8px 28px rgb(0 0 0/.14);min-width:190px;flex-direction:column;gap:2px}
+#moreM.on{display:flex}
+#moreM label{font-size:12px;color:var(--mute);padding:4px 8px 0}
+#moreM select{margin:2px 6px 6px;font:400 14px Inter,sans-serif;padding:5px 6px;border-radius:6px}
+#moreM button{display:block;font:400 14px Inter,sans-serif;text-align:left;padding:7px 8px;border-radius:6px;border:0;background:none;color:var(--ink);cursor:pointer;box-shadow:none;height:auto;min-width:0}
+#moreM button:hover,#moreM button:focus-visible{background:color-mix(in srgb,var(--tint) 7%,transparent)}
+body:not(.showhist) #tl,body:not(.showhist) #cap{display:none!important}
+#hint{font-size:12px;transition:opacity .4s}
+.flowing #ui{right:calc(min(500px,100vw - 32px) + 32px)}
+
+/* The flow panel, one step at a time (a real flow; planned flows keep their step list). */
+#code.flow.one{width:min(500px,calc(100vw - 32px));bottom:16px;border-radius:12px;border-color:color-mix(in srgb,var(--line) 16%,transparent);box-shadow:0 10px 40px rgb(0 0 0/.1)}
+#code.flow.one header{padding:14px 12px 2px 18px;border:0}
+#code.flow.one header b{font:600 17px/1.3 Inter,sans-serif}
+#code.flow.one #codeM{max-height:58%;overflow:auto;flex:none;padding:0 18px 14px;border-bottom:1px solid color-mix(in srgb,var(--line) 12%,transparent)}
+#code.flow.one #codeM p.why{font:400 14px/1.45 Inter,sans-serif;color:var(--mute);margin:2px 0 0}
+#code.flow.one .meta{display:flex;align-items:center;gap:10px;margin-top:8px}
+#code.flow.one .meta .vb{font:500 12px/1 Inter,sans-serif;padding:3px 7px;text-transform:none;letter-spacing:0}
+#code.flow.one .meta button.dets{margin:0;padding:2px 0;border:0;background:none;color:var(--acc);font:500 12px Inter,sans-serif;cursor:pointer}
+#code.flow.one .det{margin:10px 0 2px;padding:10px 12px;border-radius:8px;background:color-mix(in srgb,var(--tint) 4%,var(--bg));font-size:12px;line-height:1.5}
+#code.flow.one .det p{margin:0 0 6px}
+#code.flow.one .det .l{display:inline-block;min-width:76px;margin-right:6px;font:500 12px Inter,sans-serif;text-transform:none;letter-spacing:0;color:var(--mute)}
+#code.flow.one .det .more .l{display:block;margin:8px 0 1px}
+#code.flow.one .det .c{font-size:12px}
+#code.flow.one .det code{font:12px ui-monospace,Menlo,monospace}
+#code.flow.one ol.rail{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 0;padding:0}
+#code.flow.one ol.rail button{width:28px;height:28px;padding:0;border-radius:50%;display:grid;place-items:center;font:600 12px/1 Inter,sans-serif;color:var(--mute);background:none;border:1px solid color-mix(in srgb,var(--line) 24%,transparent);cursor:pointer}
+#code.flow.one ol.rail li.done button{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 45%,transparent)}
+#code.flow.one ol.rail li.cur button{background:var(--acc);border-color:var(--acc);color:var(--bg)}
+#code.flow.one ol.rail button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#code.flow.one .now{margin-top:14px}
+#code.flow.one .now p.k{margin:0;font-size:12px;color:var(--mute)}
+#code.flow.one .now p.does{margin:4px 0 6px;font:500 17px/1.4 Inter,sans-serif;color:var(--ink)}
+#code.flow.one .now > small{display:block;font:12px ui-monospace,Menlo,monospace;color:var(--mute)}
+#code.flow.one .now em.io{display:block;margin-top:6px}
+#code.flow.one #codeN{order:3;border-top:1px solid color-mix(in srgb,var(--line) 12%,transparent);display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:0}
+#code.flow.one #codeN span{flex:1;text-align:center;font-size:12px;color:var(--mute)}
+#code.flow.one #codeN button{font:500 14px Inter,sans-serif;padding:6px 12px;border-radius:8px}
+#code.flow.one #codeN button[data-whole]{border:0;background:none;color:var(--mute);font-size:12px;padding:6px 4px}
+#code.flow.one #codeN button[data-nav="1"]{background:var(--acc);border-color:var(--acc);color:var(--bg)}
+#code.flow.one #codeN button:disabled{opacity:.35}
+#code.flow.one #codeB{order:2;flex:1;font-size:12px;line-height:1.6}
+.showhist #code.flow.one{bottom:70px}

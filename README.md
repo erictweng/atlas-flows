@@ -124,7 +124,7 @@ cd checks && npm install && npx playwright install chromium && node check-map.mj
 | `templates/REVIEW.md`        | The reviewer brief: what to check in each trace                                |
 | `templates/AREA.md`          | The area brief for writing one container of the Atlas model                    |
 | `tests/`                     | `python -m unittest discover -s tests` (set `ATLAS_CLONE` for the area tests)  |
-| `addon/`                     | The search, code panel and flow player added to the Atlas viewer               |
+| `addon/`                     | The flows sidebar, search, code panel, flow player and page layout added to the Atlas viewer |
 | `checks/check-map.mjs`       | Opens a built file offline and plays every flow                                |
 
 ## Big repos: the Atlas model by area
