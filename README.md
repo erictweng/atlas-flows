@@ -126,7 +126,6 @@ cd checks && npm install && npx playwright install chromium && node check-map.mj
 | `scripts/repoint.py`         | After the code changes: moved steps follow their lines for free; the rest are listed as broken or changed |
 | `scripts/patch.py`           | Patch runs: a worker rewrites only the stale steps of a trace, a reviewer checks just those (`run_workers.py --patch`) |
 | `scripts/check_traces.py`    | The same-PR rule's check: fails when a branch leaves a trace it touches with a broken or unreread step |
-| `scripts/calltree.py`        | graphify's calls for each entry point, which `make_brief.py` puts in the tracer brief |
 | `scripts/hook.py`            | Installs a post-commit hook that runs `repoint.py --write` and `verify.py` (nothing paid, nothing posted) |
 | `scripts/fold_pg_schema.py`  | Folds a `pg_dump` schema into plain `CREATE TABLE`s so Atlas shows real tables |
 | `templates/BRIEF.md`         | The tracer brief: method, JSON format, rules                                   |
@@ -202,8 +201,8 @@ knows why the code changed. `make_brief.py` writes `<flows>/AGENTS-traces.md`, t
 `AGENTS.md` or `CLAUDE.md`; `check_traces.py --base origin/main` is its check (`--markdown` prints the PR section),
 and `hook.py install --pre-push` runs it before each push.
 
-With a graphify graph, `make_brief.py` also writes `<flows>/calls/<group>.md` (each entry point's plain calls, 3
-levels down) and tells tracers to confirm those and spend their reading on the hops graphify can't see.
+Tracer briefs don't include graphify's calls. Tested on Quest Coder (12 paired runs): the cost was the same and
+tracers found fewer of the hops graphify can't see (79% vs 92%), so the option was removed.
 
 A refresh can reuse the entry-point options: every `list_entries.py` run saves them in `<flows>/atlas.config.json`,
 and `list_entries.py --repo .. --out .. --again` runs with them.

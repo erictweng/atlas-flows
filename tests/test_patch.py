@@ -1,5 +1,4 @@
-"""Tests for M3: graphify's calls in the tracer brief (calltree.py, make_brief.py --graph), patch runs (patch.py,
-run_workers.py --patch) and the same-PR check (check_traces.py, hook.py --pre-push), on the small repo that
+"""Tests for M3: patch runs (patch.py, run_workers.py --patch) and the same-PR check (check_traces.py, hook.py --pre-push), on the small repo that
 tests/test_repoint.py builds.
 
 Run: python -m unittest tests.test_patch -v
@@ -47,7 +46,7 @@ class PatchFixture(Fixture):
         entries = json.loads((self.flows / "entries.json").read_text())
         entries[1].update(file="reports.py", line=4)  # the lister would find report() in its new file
         (self.flows / "entries.json").write_text(json.dumps(entries))
-        self.run_script("make_brief.py", "--repo", str(self.repo), "--flows", str(self.flows), "--app", "a test app", "--no-graph")
+        self.run_script("make_brief.py", "--repo", str(self.repo), "--flows", str(self.flows), "--app", "a test app")
 
     def patch(self, *args):
         return self.run_script("patch.py", "--flows", str(self.flows), "--repo", str(self.repo), *args)
@@ -214,33 +213,15 @@ class CheckTracesTest(Fixture):
         self.assertFalse(hook.exists())
 
 
-class CallTreeTest(Fixture):
-    GRAPH = {"built_at_commit": "", "nodes": [
-        {"id": "h", "label": "handle()", "source_file": "server.py", "source_location": "L4", "_callable": True},
-        {"id": "g", "label": "grade()", "source_file": "server.py", "source_location": "L11", "_callable": True},
-        {"id": "w", "label": "run()", "source_file": "worker.py", "source_location": "L1", "_callable": True},
-        {"id": "e", "label": "BadInput", "source_file": "server.py", "source_location": "L1", "_callable": True},
-        {"id": "E", "label": "GradeError", "source_file": "server.py", "source_location": "L2", "_callable": True},
-        {"id": "json", "label": "json", "_callable": True},
-        {"id": "t", "label": "test_grade()", "source_file": "tests/test_server.py", "source_location": "L1", "_callable": True}],
-        "links": [{"source": "h", "target": "g", "relation": "calls"}, {"source": "g", "target": "w", "relation": "calls"},
-                  {"source": "h", "target": "json", "relation": "calls"}, {"source": "h", "target": "E", "relation": "calls"},
-                  {"source": "h", "target": "t", "relation": "calls"}]}
-
-    def test_brief_with_and_without_the_graph(self):
-        graph = self.repo / "graph.json"
-        graph.write_text(json.dumps(self.GRAPH))
-        run = self.run_script("make_brief.py", "--repo", str(self.repo), "--flows", str(self.flows), "--app", "x", "--graph", str(graph))
+class BriefTest(Fixture):
+    def test_briefs_and_the_same_pr_rule_are_written(self):
+        run = self.run_script("make_brief.py", "--repo", str(self.repo), "--flows", str(self.flows), "--app", "x")
         self.assertEqual(run.returncode, 0, run.stderr)
-        calls = (self.flows / "calls" / "g.md").read_text()
-        self.assertIn("## POST /grade  (server.py:4)\nhandle  server.py:4\n  -> grade  server.py:11\n    -> run  worker.py:1", calls)
-        for left_out in ("json", "GradeError", "test_grade"):
-            self.assertNotIn(left_out, calls)
-        self.assertIn("## python report  (server.py:16)\ngraphify has no function here.", calls)  # no node for report()
-        brief = (self.flows / "BRIEF.md").read_text()
-        self.assertIn("## Calls already known (from graphify)", brief)
-        self.assertLess(brief.index("Calls already known"), brief.index("## Method"))
-        self.run_script("make_brief.py", "--repo", str(self.repo), "--flows", str(self.flows), "--app", "x", "--no-graph")
+        for name in ("BRIEF.md", "REVIEW.md", "PATCH.md", "PATCH-REVIEW.md", "AGENTS-traces.md"):
+            text = (self.flows / name).read_text()
+            for key in ("{APP}", "{REPO}", "{FLOWS}", "{VERIFY}", "{REVIEW}", "{PATCH}", "{SCRIPTS}", "{PROJECT_NOTES}",
+                        "{GRAPH_NOTES}"):
+                self.assertNotIn(key, text, name)
         self.assertNotIn("Calls already known", (self.flows / "BRIEF.md").read_text())
         self.assertFalse((self.flows / "calls").exists())
         self.assertIn("check_traces.py", (self.flows / "AGENTS-traces.md").read_text())
