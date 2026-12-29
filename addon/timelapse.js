@@ -232,6 +232,9 @@ if (TL_DATA) {
     ready(); TL.vis = VIS[TL.at]; TL.ever = EVER[TL.at];
     D.edges = edgesAt(TL.at, TL.vis);
     renderEdges(); animateArrows(animate); tlPaint(animate); wrapOpenBoxes(); wasShown = new Set(TL.vis);
+    // A jump (the slider, Play from the end, a seek by code) lands at once: no box keeps resizing or fading from
+    // the step it left, or it would still be shrinking when the next step plays.
+    if (!animate) for (const el of els.values()) for (const a of el.getAnimations()) a.finish();
     caption();
   }
   const stepMs = () => 30000 / F.length / TL.speed;

@@ -133,5 +133,44 @@ class TimelineTest(unittest.TestCase):
         self.assertIn("8 frames, 0 -> 5 files in 2 boxes, 1 boxes emptied on the way, 2 frames change nothing", self.out)
 
 
+BARE_MODEL = {"name": "Bare", "publish": False, "root": {"id": "world", "kind": "world", "name": "Bare", "children": [
+    {"id": "app", "kind": "system", "name": "Bare", "summary": "An app", "children": [
+        {"id": "web", "kind": "container", "name": "Web", "summary": "Pages", "paths": ["web/**"]},
+        {"id": "styles", "kind": "container", "name": "Styles", "summary": "CSS", "paths": ["css/**"]}]}]},
+    "links": [], "notes": {}}
+
+
+@unittest.skipUnless(ATLAS, "set ATLAS_CLONE to an Atlas clone to run the timeline tests")
+class BareBoxTest(TimelineTest):
+    """A box whose files Atlas draws no file box for (a stylesheet): its files make it appear, and add no code."""
+
+    def setUp(self):
+        self.repo = pathlib.Path(tempfile.mkdtemp()) / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "Tester")
+        self.git("config", "user.email", "t@example.com")
+        self.commit({"web/a.ts": "// Page A.\nexport const a = 1;\n"}, "Add page A")
+        self.commit({"css/site.css": "body { margin: 0; }\nh1 { color: red; }\n"}, "Add the stylesheet")
+        self.commit({"css/site.css": "body { margin: 0; }\n"}, "Trim the stylesheet")
+        (self.repo / ".atlas").mkdir()
+        (self.repo / ".atlas/model.json").write_text(json.dumps(BARE_MODEL))
+        run = subprocess.run([sys.executable, str(SCRIPTS / "timeline.py"), "--atlas", ATLAS, "--repo", str(self.repo),
+                              "--out", str(self.repo.parent / "t.json")], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.frames = json.loads((self.repo.parent / "t.json").read_text())["frames"]
+
+    def test_bare_box_appears_with_its_files(self):
+        self.assertEqual([f["alive"] for f in self.frames], [{"web": 1}, {"styles": 1, "web": 1}, {"styles": 1, "web": 1}])
+        self.assertEqual([f["born"] for f in self.frames], [["web"], ["styles"], []])
+        self.assertEqual(self.frames[2]["changed"], {"styles": {"add": 0, "del": 1, "files": 1}})  # it still glows when changed
+        self.assertEqual([(f["files"], f["lines"]) for f in self.frames], [(1, 2)] * 3)  # code only
+
+    # the fixture tests of the parent class don't apply to this repo
+    test_one_frame_per_first_parent_commit_with_pr_titles = test_boxes_are_born_and_emptied = test_files_and_arrows = None
+    test_flows_born_when_all_their_files_exist = test_self_check_stops_on_a_history_that_does_not_add_up = None
+    test_one_name_per_person = test_summary_line = None
+
+
 if __name__ == "__main__":
     unittest.main()
