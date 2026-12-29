@@ -181,6 +181,21 @@ class GroupsTest(Fixture):
         traces = build_map.load_flows(self.flows, self.repo)
         self.assertEqual({t["id"]: t["area"] for t in traces}["sync"], "Commands people run")
 
+    def test_skipped_must_be_a_list(self):
+        # A string here crashed the page (t.skipped.map is not a function): verify.py stops it first.
+        run("make_groups.py", "--flows", self.flows, "--min", "1", "--atlas-html", self.tmp / "atlas.html")
+        groups = self.groups()
+        groups["commands"]["full"] = [{"title": "Sync", "entries": ["app sync"]}]
+        self.write_groups(groups)
+        self.write_traces()
+        self.assertEqual(self.verify("commands").returncode, 0)
+        bad = full("sync", ["app sync"])
+        bad["skipped"] = "the retry path"
+        (self.flows / "commands.json").write_text(json.dumps({"traces": [bad]}))
+        result = self.verify("commands")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("skipped is a list of short strings", result.stdout)
+
 
 class ReviewTest(Fixture):
     def setUp(self):
@@ -262,6 +277,44 @@ FAKE_WORKER = textwrap.dedent("""\
         (flows / f"{group}.review.json").write_text(json.dumps(review))
         run("stamp")
 """)
+
+
+class WhyTest(ReviewTest):
+    """A trace's why line: quoted from the repo, or marked inferred; never a bare claim."""
+
+    def problems(self, why, *flags):
+        data = json.loads((self.flows / "routes.json").read_text())
+        data["traces"][0].pop("why", None)
+        if why is not None:
+            data["traces"][0]["why"] = why
+        (self.flows / "routes.json").write_text(json.dumps(data))
+        (self.repo / "NOTES.md").write_text("# Notes\nManagers approve changes before everyone sees them.\n")
+        out = run("verify.py", "--flows", self.flows, "--repo", self.repo, "routes", *flags, check=False).stdout
+        return [line for line in out.split("\n") if "why" in line]
+
+    def test_quoted_inferred_and_refused(self):
+        quoted = {"text": "Managers approve changes first.", "source": "NOTES.md:2", "quote": "Managers approve changes before everyone sees them."}
+        self.assertEqual(self.problems(quoted), [])
+        self.assertEqual(self.problems({"text": "Managers approve changes first.", "inferred": "the route's name and its checks"}), [])
+        self.assertEqual(self.problems(None), [])  # optional unless asked for
+        self.assertIn("needs `text`", self.problems(None, "--require-why")[0])
+        self.assertIn("does not contain", self.problems({**quoted, "quote": "Anyone can approve changes."})[0])
+        self.assertIn("has no line", self.problems({**quoted, "source": "NOTES.md:99"})[0])
+        self.assertIn("at most 12 words", self.problems({**quoted, "text": " ".join(["word"] * 13)})[0])
+        self.assertIn("inferred from", self.problems({"text": "Managers approve changes first."})[0])
+        self.assertIn("not both", self.problems({**quoted, "inferred": "the route's name too"})[0])
+
+    def test_adding_a_why_keeps_a_review_verdict(self):
+        verdicts = {t: {"verdict": "ok"} for t in ("list-things", "add-thing", "remove-thing")}
+        self.review("start", "routes")
+        (self.flows / "routes.review.json").write_text(json.dumps({"traces": verdicts}))
+        self.review("stamp", "routes")
+        self.problems({"text": "People see their things.", "inferred": "the route's name"})
+        self.assertIn("reviewed", self.review("check", "routes").stdout)
+        data = json.loads((self.flows / "routes.json").read_text())
+        data["traces"][0]["sentence"] += " More."
+        (self.flows / "routes.json").write_text(json.dumps(data))
+        self.assertNotEqual(self.review("check", "routes", check=False).returncode, 0)  # a real change still undoes it
 
 
 class RunWorkersTest(Fixture):

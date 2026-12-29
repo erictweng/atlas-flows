@@ -1,12 +1,13 @@
 """List every place the outside world enters a codebase, and where its front end calls each one.
 
 Finds, without running the code:
-  - FastAPI / APIRouter routes   (@app.get, @router.post, ... with APIRouter(prefix=...))
+  - FastAPI / APIRouter routes   (@app.get, @router.post, ... with APIRouter(prefix=...)); @app.websocket("/x") is "WS /x"
   - Flask routes                 (@app.route("/x", methods=[...]))
   - Express / Hono style routes  (app.get("/x", ...), router.post('/x', ...)) in .js/.ts files
-  - Typer / Click CLI commands   (@app.command(), @cli.command("name"))
+  - Typer / Click CLI commands   (@app.command(), @cli.command("name")); argparse subcommands (sub.add_parser("x"))
   - Next.js App Router            (--next <app dir>: route.ts handlers GET/POST/..., and page.tsx pages)
   - Python http.server handlers   (--http-server <file>: do_GET/do_POST and the self.path values they accept)
+  - MCP tools                     (--mcp <file>: Go mcp.AddTool(s, &mcp.Tool{Name: ...}), Python @mcp.tool())
   - npm scripts                   (--npm-scripts: package.json scripts that run a file in the repo;
                                    test/lint/typecheck scripts are left out)
 and, for each route, the front-end lines that call it (any string literal that matches the path). A
@@ -71,6 +72,8 @@ def python_routes(path: pathlib.Path, root: pathlib.Path) -> list[dict]:
             sub = deco.args[0].value if deco.args and isinstance(deco.args[0], ast.Constant) else ""
             if attr in METHODS:
                 methods = [attr.upper()]
+            elif attr == "websocket":  # FastAPI / Starlette WebSocket endpoint
+                methods = ["WS"]
             elif attr == "route":
                 listed = next((k.value for k in deco.keywords if k.arg == "methods"), None)
                 methods = [e.value.upper() for e in listed.elts] if isinstance(listed, (ast.List, ast.Tuple)) else ["GET"]
@@ -110,6 +113,87 @@ def cli_commands(path: pathlib.Path, root: pathlib.Path) -> list[dict]:
                 named = named or next((k.value.value for k in (call.keywords if call else []) if k.arg == "name"), None)
                 found.append({"id": f"{program} {named or node.name.replace('_', '-')}", "kind": "command", "handler": node.name,
                               "file": str(path.relative_to(root)), "line": node.lineno, "doc": doc_line(node)})
+    return found or argparse_commands(tree, path, root)
+
+
+def argparse_commands(tree: ast.Module, path: pathlib.Path, root: pathlib.Path) -> list[dict]:
+    """argparse subcommands: `sub.add_parser("name")`, also inside `for name in ("a", "b"): sub.add_parser(name)`.
+    The entry's line is the `if args.cmd == "name"` branch that runs it when there is one, else the add_parser line."""
+    rel, program = str(path.relative_to(root)), f"python {path.relative_to(root)}"
+    loops: dict[int, tuple[str, list[str]]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.For) and isinstance(node.target, ast.Name) and isinstance(node.iter, (ast.Tuple, ast.List)):
+            names = [e.value for e in node.iter.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+            for inner in ast.walk(node):
+                loops[id(inner)] = (node.target.id, names)
+    branches: dict[str, int] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.left, ast.Attribute) and node.left.attr == "cmd":
+            right = node.comparators[0]
+            values = [right] if isinstance(right, ast.Constant) else list(getattr(right, "elts", []))
+            for value in values:
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    branches.setdefault(value.value, node.lineno)
+    found = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_parser" and node.args):
+            continue
+        arg = node.args[0]
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            names = [arg.value]
+        elif isinstance(arg, ast.Name) and id(node) in loops and loops[id(node)][0] == arg.id:
+            names = loops[id(node)][1]
+        else:
+            continue
+        for name in names:
+            found.append({"id": f"{program} {name}", "kind": "command", "handler": "main", "file": rel,
+                          "line": branches.get(name, node.lineno), "doc": ""})
+    return sorted(found, key=lambda e: e["line"])
+
+
+def run_scripts(folder: pathlib.Path, root: pathlib.Path) -> list[dict]:
+    """Files a person runs directly: Python with an `if __name__ == "__main__"` guard, and Node .mjs files that are
+    not imported by another file in the folder. The entry is the command; its line is `def main` (or the guard)."""
+    found, files = [], sorted(p for p in folder.rglob("*") if p.is_file() and "node_modules" not in p.parts and "test" not in p.name)
+    imported = {m for p in files if p.suffix in (".mjs", ".js") for m in re.findall(r"""from\s+["']\./([\w.-]+)["']""", p.read_text(errors="replace"))}
+    for path in files:
+        rel = str(path.relative_to(root))
+        if path.suffix == ".py":
+            tree = parse(path)
+            guard = next((n for n in tree.body if isinstance(n, ast.If) and isinstance(n.test, ast.Compare) and isinstance(n.test.left, ast.Name)
+                          and n.test.left.id == "__name__"), None)
+            if guard is None:
+                continue
+            main_def = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "main"), None)
+            doc = (ast.get_docstring(tree) or "").strip().split("\n")[0]
+            found.append({"id": f"python {rel}", "kind": "command", "handler": "main" if main_def else "", "file": rel,
+                          "line": (main_def or guard).lineno, "doc": doc})
+        elif path.suffix == ".mjs" and path.name not in imported:
+            lines = path.read_text(errors="replace").split("\n")
+            first = next((i for i, text in enumerate(lines, 1) if text.strip() and not text.lstrip().startswith(("//", "#!", "/*", "*"))), 1)
+            doc = next((text.lstrip("/ ").strip() for text in lines if text.startswith("//")), "")
+            found.append({"id": f"node {rel}", "kind": "command", "handler": "", "file": rel, "line": first, "doc": doc})
+    return found
+
+
+MCP_TOOL_GO = re.compile(r'AddTool\(\s*\w+\s*,\s*&mcp\.Tool\{\s*Name:\s*"([\w.-]+)"')
+
+
+def mcp_tools(path: pathlib.Path, root: pathlib.Path) -> list[dict]:
+    """MCP tools a server registers: Go `mcp.AddTool(s, &mcp.Tool{Name: "x", ...})`, Python `@mcp.tool()` functions."""
+    rel, found = str(path.relative_to(root)), []
+    if path.suffix == ".go":
+        for number, text in enumerate(path.read_text(errors="replace").split("\n"), 1):
+            for name in MCP_TOOL_GO.findall(text):
+                found.append({"id": f"MCP {name}", "kind": "command", "handler": "", "file": rel, "line": number, "doc": ""})
+    elif path.suffix == ".py":
+        for node in ast.walk(parse(path)):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for deco in node.decorator_list:
+                    func = deco.func if isinstance(deco, ast.Call) else deco
+                    if isinstance(func, ast.Attribute) and func.attr == "tool":
+                        found.append({"id": f"MCP {node.name}", "kind": "command", "handler": node.name, "file": rel,
+                                      "line": node.lineno, "doc": doc_line(node)})
     return found
 
 
@@ -270,6 +354,8 @@ def main() -> None:
     ap.add_argument("--web", action="append", default=[], help="front-end source folder (repeatable)")
     ap.add_argument("--next", action="append", default=[], help="Next.js App Router app/ folder (repeatable)")
     ap.add_argument("--http-server", action="append", default=[], help="Python http.server handler file (repeatable)")
+    ap.add_argument("--scripts", action="append", default=[], help="folder of files run directly: python x.py, node x.mjs (repeatable)")
+    ap.add_argument("--mcp", action="append", default=[], help="MCP server file registering tools (repeatable)")
     ap.add_argument("--npm-scripts", action="store_true", help="package.json scripts that run a repo file")
     ap.add_argument("--npm-skip", default=r"^(test|lint|typecheck)", help="regex of script names to leave out")
     ap.add_argument("--openapi", help="openapi.json to cross-check the routes against")
@@ -286,10 +372,14 @@ def main() -> None:
                 entries += js_routes(path, root)
     for file in args.cli:
         entries += cli_commands(root / file, root)
+    for file in args.mcp:
+        entries += mcp_tools(root / file, root)
     for folder in args.next:
         entries += next_entries(root / folder, root)
     for file in args.http_server:
         entries += http_server_routes(root / file, root)
+    for folder in args.scripts:
+        entries += run_scripts(root / folder, root)
     if args.npm_scripts:
         entries += npm_scripts(root, args.npm_skip)
     seen, unique = set(), []

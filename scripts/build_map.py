@@ -58,28 +58,43 @@ def patch_viewer(tool: pathlib.Path) -> None:
     )
     swap("Double-click a box to open it. Drag to move.", "Press / to search. Double-click a box to open it. Drag to move.")
     swap("<script>const DATA=/*__DATA__*/null</script>", "<script>const FLOWS=/*__FLOWS__*/null</script>\n"
-         "<script>const TIMELINE=/*__TIMELINE__*/null</script>\n<script>const DATA=/*__DATA__*/null</script>")
+         "<script>const TIMELINE=/*__TIMELINE__*/null</script>\n<script>const PROPOSALS=/*__PROPOSALS__*/null</script>\n"
+         "<script>const DATA=/*__DATA__*/null</script>")
     swap("  renderEdges();\n}\nfunction fitTo(", "  renderEdges(); markFound();\n}\nfunction fitTo(")
     swap('+ btn("Copy for Claude Code", "copy");', '+ btn(isFile ? "View the code" : "Details and connections", "view") + btn("Copy for Claude Code", "copy");')
     swap('if (act === "diff") { showDiff', 'if (act === "view") { viewCode(id); return; }\n  if (act === "diff") { showDiff')
-    swap("(async () => {\n  pos = await layout();", (ADDON / "map-addon.js").read_text() + "\n" + (ADDON / "timelapse.js").read_text() + "\n(async () => {\n  pos = await layout();")
+    # Words fit inside their boxes (addon/fit.js): closed boxes grow to their name and summary, open boxes get
+    # header room for their wrapped summary, and boxes joined by a labelled arrow leave room for the label.
+    swap("  return [214, 76];\n}", "  return leafSize(n);\n}")
+    swap("const top = id === D.root ? 20 : 50;", "const top = id === D.root ? 20 : headTop(id);")
+    # an open box is never narrower than its own name
+    swap('"elk.padding": `[top=${top},left=18,bottom=18,right=18]`,',
+         '"elk.padding": `[top=${top},left=18,bottom=18,right=18]`, "elk.nodeSize.constraints": "MINIMUM_SIZE", "elk.nodeSize.minimum": `(${headMin(id)},0)`,')
+    swap("const top = isOpen(n.id) && n.id !== D.root ? 50 : 20;", "const top = isOpen(n.id) && n.id !== D.root ? headTop(n.id) : 20;")
+    swap("async function layout() { raw = await elk.layout(graph()); return place(); }",
+         "async function layout() { headTops.clear(); raw = await elk.layout(graph()); if (fitHeads(raw)) raw = await elk.layout(graph()); return place(); }")
+    swap("    for (const r of rs) { w = Math.max(w, r.x + r.w + 18); h = Math.max(h, r.y + r.h + 18); }",
+         "    labelGap(n.children || [], rs);\n    for (const r of rs) { w = Math.max(w, r.x + r.w + 18); h = Math.max(h, r.y + r.h + 18); }")
+    # Boxes of a proposal (planned, not built) are drawn dashed.
+    swap('${sel === id ? " sel" : ""}`;', '${sel === id ? " sel" : ""}${proposalOf(id) ? " prop" : ""}`;')
+    swap("(async () => {\n  pos = await layout();", "\n".join((ADDON / f).read_text() for f in ("fit.js", "map-addon.js", "proposals.js", "timelapse.js"))
+         + "\n(async () => {\n  pos = await layout();")
     viewer.write_text(html)
 
-    # The build copies only fields it knows: let boxes carry `direction` (layout) and `ref` (file:line).
+    # The build copies only fields it knows: let boxes carry `direction` (layout), `ref` (file:line) and
+    # `proposal` (the name of the planned, not-built proposal they belong to).
     build = tool / "build.mjs"
     text = build.read_text()
     anchor = "  if (n.quiet)"
-    if "n.direction" not in text or "n.ref" not in text:
+    fields = {"direction": "per-box layout direction", "ref": "file:line this box points at",
+              "proposal": "planned, not built: the proposal this box belongs to"}
+    missing = [f for f in fields if f"n.{f}" not in text]
+    if missing:
         if text.count(anchor) != 1:
-            sys.exit("Atlas build.mjs changed: can't find where to add `direction` and `ref`.")
+            sys.exit(f"Atlas build.mjs changed: can't find where to add {', '.join(missing)}.")
         lines = text.split("\n")
         at = next(i for i, line in enumerate(lines) if line.startswith(anchor))
-        extra = []
-        if "n.direction" not in text:
-            extra.append("  if (n.direction) nodes.get(n.id).direction = n.direction; // atlas-flows: per-box layout direction")
-        if "n.ref" not in text:
-            extra.append("  if (n.ref) nodes.get(n.id).ref = n.ref; // atlas-flows: file:line this box points at")
-        lines[at + 1 : at + 1] = extra
+        lines[at + 1 : at + 1] = [f"  if (n.{f}) nodes.get(n.id).{f} = n.{f}; // atlas-flows: {fields[f]}" for f in missing]
         build.write_text("\n".join(lines))
     if '"elk.direction": "RIGHT"' in viewer.read_text():
         viewer.write_text(viewer.read_text().replace('"elk.direction": "RIGHT"', '"elk.direction": n.direction || "RIGHT"', 1))
@@ -153,6 +168,7 @@ def main() -> None:
     ap.add_argument("--no-history", action="store_true", help="leave the commit timeline and its diffs out of the files")
     ap.add_argument("--timelapse", action="store_true", help="add the time-lapse player: the whole history, one step per first-parent commit")
     ap.add_argument("--require-review", action="store_true", help="leave out groups whose traces lack a second reader's verdict (review.py)")
+    ap.add_argument("--proposals", type=pathlib.Path, help="proposals.json from plan/proposal_build.py: planned boxes' details and planned flows")
     args = ap.parse_args()
     tool, repo = args.atlas.resolve() / "skills/atlas", args.repo.resolve()
     patch_viewer(tool)
@@ -168,15 +184,21 @@ def main() -> None:
 
     traces = load_flows(args.flows.resolve(), repo, args.require_review) if args.flows else []
     page = (repo / ".atlas/atlas.html").read_text()
-    if page.count(ELK_TAG) != 1 or page.count("const FLOWS=/*__FLOWS__*/null") != 1 or page.count("const TIMELINE=/*__TIMELINE__*/null") != 1:
+    if page.count(ELK_TAG) != 1 or page.count("const FLOWS=/*__FLOWS__*/null") != 1 or page.count("const TIMELINE=/*__TIMELINE__*/null") != 1 \
+            or page.count("const PROPOSALS=/*__PROPOSALS__*/null") != 1:
         sys.exit("the built page doesn't have the expected script tags")
+    if args.proposals:  # planned parts and flows: checked by plan/proposal_check.py, and they carry no code
+        planned = json.loads(args.proposals.read_text())
+        page = page.replace("const PROPOSALS=/*__PROPOSALS__*/null", "const PROPOSALS=" + safe(json.dumps(planned["proposals"], separators=(",", ":"))))
+        traces += planned["traces"]
+        print(f"proposals: {len(planned['proposals'])} ({', '.join(p['name'] for p in planned['proposals'])}), {len(planned['traces'])} planned flows")
     if args.timelapse:
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
         import timeline  # noqa: E402
 
         data = json.loads(re.search(r"const DATA=(\{.*?\})</script>", page, re.S).group(1))
         model = json.loads((repo / ".atlas/model.json").read_text())
-        frames = timeline.build(data, timeline.first_parent_log(repo), {t["id"]: {s["file"] for s in t["steps"]} for t in traces}, model, repo)
+        frames = timeline.build(data, timeline.first_parent_log(repo), {t["id"]: {s["file"] for s in t["steps"] if "file" in s} for t in traces if not t.get("planned")}, model, repo)
         page = page.replace("const TIMELINE=/*__TIMELINE__*/null", "const TIMELINE=" + safe(json.dumps({"frames": frames}, separators=(",", ":"))))
         print(f"time-lapse: {len(frames)} steps, 0 -> {frames[-1]['files']} files, flows possible at {sum(1 for f in frames if f['flows_born'])} steps")
     elk_cache = pathlib.Path.home() / ".cache/atlas-flows/elk.bundled.js"

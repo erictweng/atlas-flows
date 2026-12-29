@@ -152,3 +152,113 @@
 #tlxD .st{font-style:normal;font-weight:700;width:16px;text-align:center;border-radius:4px}.st-A{color:var(--acc)}.st-D{color:#d9534f}.st-R{color:#c79a2b}
 #tlxD .tl{align-self:flex-start}#tlxD .none,#tlxD .more{color:var(--mute);margin:0}
 @media (prefers-reduced-motion: reduce){.tlx .n,.e.tl-draw,.e.tl-gone,#tlxCard,#tlxD,#tlxTip{transition:none!important;animation:none!important}.e.tl-draw{stroke-dasharray:none}}
+/* atlas-flows: closed boxes show their whole summary (the box grows to fit it, see fit.js) */
+.n:not(.open) .s{-webkit-line-clamp:6}
+/* a proposal: planned, not built. Dashed, and tinted so it never reads as real code */
+.n.prop{border:1.5px dashed color-mix(in srgb,var(--ink) 50%,transparent);background:color-mix(in srgb,var(--acc) 5%,var(--card))}
+.n.prop.open{background:color-mix(in srgb,var(--acc) 4%,var(--bg))}
+.n.prop.can{box-shadow:none}
+/* outside services are dashed too (Atlas's own style): a closed proposal box also says so in words */
+.n.prop:not(.open)::before{content:"planned";position:absolute;right:8px;top:8px;padding:2px 7px;border-radius:999px;font:600 10px/1.2 Inter,sans-serif;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);border:1px dashed color-mix(in srgb,var(--ink) 40%,transparent);background:var(--card)}
+/* proposals: planned, not built. No code is ever shown for them */
+#plans{position:fixed;left:16px;top:66px;z-index:17;max-width:calc(100vw - 32px);display:flex;gap:10px;align-items:center;padding:7px 8px 7px 14px;border:1.5px dashed color-mix(in srgb,var(--ink) 45%,transparent);border-radius:999px;background:color-mix(in srgb,var(--acc) 6%,var(--card));font:500 13px/1.2 Inter,sans-serif;color:var(--ink);white-space:nowrap;box-shadow:0 4px 18px color-mix(in srgb,var(--ink) 10%,transparent)}
+#plans b{font-weight:700}
+#plans span{color:var(--mute)}
+#plans button{font:600 12px/1 Inter,sans-serif;padding:6px 10px;border-radius:999px;border:1px solid color-mix(in srgb,var(--line) 70%,transparent);background:var(--card);color:var(--ink);cursor:pointer}
+#plans button:disabled{opacity:.5;cursor:default}
+.plans-off .n.prop{display:none}
+.n[data-used]::before{content:attr(data-used);position:absolute;right:8px;top:-11px;z-index:2;padding:3px 8px;border-radius:999px;border:1px dashed color-mix(in srgb,var(--ink) 45%,transparent);background:var(--card);color:var(--mute);font:600 10px/1.2 Inter,sans-serif;letter-spacing:.03em;white-space:nowrap;pointer-events:none}
+.n[data-used]{overflow:visible}
+#findR button i.plan{margin-left:0;padding:2px 6px;border-radius:999px;border:1px dashed color-mix(in srgb,var(--ink) 40%,transparent);color:var(--mute);font-weight:600;font-style:normal}
+#code .planned-note{font-weight:600;color:var(--ink);padding:8px 10px;border:1px dashed color-mix(in srgb,var(--ink) 40%,transparent);border-radius:8px;background:color-mix(in srgb,var(--acc) 5%,var(--card))}
+#code .spec{margin:8px 0}
+#code .spec q{display:block;margin-top:4px;padding-left:10px;border-left:3px solid color-mix(in srgb,var(--acc) 50%,transparent);font-style:italic}
+#code .spec.as b{color:var(--mute)}
+#codeB .plan{padding:12px 14px;font:14px/1.45 Inter,sans-serif;white-space:normal}
+#code ol.qs li{margin:8px 0}
+#code ol.qs small{display:block;color:var(--mute)}
+/* the data side of a plan: what moves at each step, type cards, the overview, plan vs built */
+#codeM .steps li em.io{display:block;margin-top:4px;font:12px/1.4 ui-monospace,Menlo,monospace;font-style:normal;color:var(--ink)}
+#codeM .steps li em.io span{font:600 10px/1 Inter,sans-serif;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin-right:2px}
+#code .ty{margin:8px 0 2px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--line) 70%,transparent);border-radius:8px;background:var(--card);cursor:default}
+#code .ty p{margin:0 0 6px;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline}
+#code .ty p b{font:700 13px/1.2 ui-monospace,Menlo,monospace}
+#code .ty p i{display:inline!important;font:600 10px/1.2 Inter,sans-serif!important;font-style:normal;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);padding:2px 6px;border:1px solid color-mix(in srgb,var(--line) 70%,transparent);border-radius:999px}
+#code .ty p span{flex-basis:100%;font-size:12px;color:var(--mute)}
+#code .ty table{width:100%;border-collapse:collapse;font:12px/1.35 ui-monospace,Menlo,monospace}
+#code .ty td{padding:3px 6px 3px 0;vertical-align:top;border-top:1px solid color-mix(in srgb,var(--line) 40%,transparent)}
+#code .ty td:nth-child(2){color:var(--mute);white-space:nowrap}
+#code .ty td:nth-child(3){font:11.5px/1.35 Inter,sans-serif;color:var(--mute)}
+#code .ty tr.hit td{background:color-mix(in srgb,var(--acc) 14%,transparent)}
+#code .ty tr.hit td:first-child,#code .ty tr.chg td:first-child{font-weight:700;padding-left:6px}
+#code .ty tr.chg td{background:color-mix(in srgb,#e8a13a 26%,transparent)}
+#code .ty tr.chg b{font:700 10px/1 Inter,sans-serif;text-transform:uppercase;color:var(--ink)}
+#code .ty details summary,#code details.tyd summary{cursor:pointer;font:12px/1.6 Inter,sans-serif;color:var(--mute);margin-top:4px}
+#code details.tyd summary b{font:700 12.5px ui-monospace,Menlo,monospace;color:var(--ink)}
+#code .sts{display:flex;flex-direction:column;gap:3px;margin-top:6px}
+#code .st{display:block;font:12px/1.4 Inter,sans-serif;color:var(--mute)}
+#code .st b{font:700 12px ui-monospace,Menlo,monospace;color:var(--ink)}
+#code .st.chg b{background:color-mix(in srgb,#e8a13a 26%,transparent);padding:0 3px;border-radius:3px}
+#code .st.store{margin-top:5px}
+#overview .lead{font:600 16px/1.4 Inter,sans-serif;color:var(--ink);margin:6px 0 10px}
+#overview h4{margin:14px 0 4px;font:700 11px/1.2 Inter,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+#overview .ov{margin:0;padding-left:20px}
+#overview .ov li{margin:3px 0}
+#overview ol.flows li{margin:5px 0}
+#dflow rect{fill:var(--acc);stroke:var(--bg);stroke-width:2}
+#dflow text{fill:var(--bg);font:700 12.5px ui-monospace,Menlo,monospace}
+.n.prop[data-built="built"]{border-style:solid;border-color:#2e9e5b}
+.n.prop[data-built="built"]:not(.open)::before{content:"built";color:#2e9e5b;border:1px solid #2e9e5b}
+.n.prop[data-built="differs"]{border-style:solid;border-color:#c98514}
+.n.prop[data-built="differs"]:not(.open)::before{content:"different";color:#c98514;border:1px solid #c98514}
+.n.prop[data-built="missing"]:not(.open)::before{content:"missing"}
+#code .planned-note.built-built{border:1px solid #2e9e5b}
+#code .planned-note.built-differs{border:1px solid #c98514}
+#code.nocode #codeM{max-height:none;flex:1;border-bottom:0}
+#code.ov{width:min(480px,calc(100vw - 32px))}
+#code.ov.low{left:16px;width:auto;top:auto;height:min(44vh,480px)}
+#code.ov.low #overview{columns:3 300px;column-gap:32px}
+#code.ov.low #overview h4:first-of-type{margin-top:0}
+#overview h4{break-after:avoid}
+#overview li,#overview details,#overview p{break-inside:avoid}
+#overview>.w:first-child,#overview .lead{column-span:all}
+/* a plan that carries meaning: a why line per flow, a sample row, one line per step, a picture on rule steps, data on press */
+#codeM p.why{font:600 14px/1.4 Inter,sans-serif;color:var(--ink);margin:2px 0 4px}
+#codeM .who{display:inline-block;margin-right:7px;padding:1px 7px;border-radius:999px;font:700 10px/1.5 Inter,sans-serif;letter-spacing:.04em;text-transform:uppercase;vertical-align:1px;color:var(--acc);border:1px solid color-mix(in srgb,var(--acc) 60%,transparent)}
+#codeM .who.as{margin:0 0 0 7px;color:var(--mute);border-style:dashed;border-color:color-mix(in srgb,var(--ink) 40%,transparent);cursor:help}
+#codeM p.smp{font-size:11.5px;color:var(--mute);margin:0 0 2px}
+#overview ol.flows button small.why{display:block;margin-top:2px;font:400 12px/1.35 Inter,sans-serif;color:var(--mute)}
+#overview ol.flows button.play:has(small.why){text-align:left}
+#codeM .steps.rich li>span{flex:1;min-width:0}
+#codeM .steps li em.ex{display:block;margin-top:5px;font:600 12.5px/1.4 Inter,sans-serif;font-style:normal;color:var(--ink)}
+#codeM .steps li button.fold{display:block;margin-top:7px;padding:3px 9px;font:600 11.5px Inter,sans-serif;border-color:var(--acc);color:var(--acc)}
+#codeM .steps li button.fold[aria-expanded="true"]{background:color-mix(in srgb,var(--acc) 12%,var(--card))}
+#codeM .steps li .dat{margin-top:6px;cursor:default}
+#codeM .steps li .dat>small{display:block;margin:0 0 2px}
+#code .ty td.sv{font:600 12px/1.35 ui-monospace,Menlo,monospace;color:var(--ink)}
+#code .st span.sv{font:600 12px ui-monospace,Menlo,monospace;color:var(--ink);margin-left:4px}
+#codeM .pic{margin:8px 2px 2px;font:600 11.5px/1 Inter,sans-serif;color:var(--ink)}
+#codeM .pic .pl{position:relative;height:16px}
+#codeM .pic .pl span{position:absolute;top:2px;white-space:nowrap;padding:0 3px}
+#codeM .pic .pl .gp{color:#9a5b00}
+#codeM .pic .pb{position:relative;height:10px;margin:2px 0;border-radius:5px;background:color-mix(in srgb,var(--ink) 12%,transparent)}
+#codeM .pic .pg{position:absolute;top:0;bottom:0;background:color-mix(in srgb,#e8a13a 70%,transparent)}
+#codeM .pic .pt{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--ink)}
+.n[data-flow][data-used]::before{display:none}
+/* a real (traced) flow: its why on top, a review badge that never folds, one line per step, details on press */
+#codeM .vb{display:inline-block;margin-right:8px;padding:1px 7px;border-radius:999px;border:1px solid currentColor;font:700 10px/1.5 Inter,sans-serif;letter-spacing:.04em;text-transform:uppercase;vertical-align:1px;cursor:help}
+#codeM .vb.ok{color:#2e9e5b}
+#codeM .vb.fixed{color:var(--acc)}
+#codeM .vb.flagged{color:#fff;background:#d08700;border-color:#d08700}
+#codeM p.why.q{border-left:3px solid var(--acc);padding-left:9px}
+#codeM p.why.inf{border-left:3px dashed color-mix(in srgb,var(--ink) 40%,transparent);padding-left:9px;font-weight:500;font-style:italic}
+#codeM p.why.inf .who.as{font-style:normal}
+#codeM p.why button.src{margin-left:8px;padding:1px 7px;border-radius:999px;border-color:var(--acc);color:var(--acc);font:600 11px/1.5 ui-monospace,Menlo,monospace;vertical-align:1px;white-space:nowrap}
+#codeM q.wq{display:block;margin:0 0 8px 12px;padding-left:10px;border-left:3px solid color-mix(in srgb,var(--acc) 50%,transparent);font-style:italic;font-size:12.5px;color:var(--ink)}
+#codeM q.wq::before,#codeM q.wq::after{content:none}
+#codeM button.fold.dets{display:block;margin:4px 0 2px;padding:4px 10px;font:600 12px Inter,sans-serif;border-color:var(--acc);color:var(--acc)}
+#codeM button.fold.dets[aria-expanded="true"]{background:color-mix(in srgb,var(--acc) 12%,var(--card))}
+#codeM .det{margin-top:6px}
+#findR button small.why{white-space:normal;color:var(--ink);font-size:12.5px;margin:3px 0 1px;padding-left:7px;border-left:2px solid var(--acc)}
+#findR button small.why.inf{font-style:italic;border-left-style:dashed;border-left-color:color-mix(in srgb,var(--ink) 40%,transparent)}
+#findR button small.why i.inf{font-style:normal;padding:0 6px;border-radius:999px;border:1px dashed color-mix(in srgb,var(--ink) 40%,transparent);font-size:10.5px;text-transform:uppercase;letter-spacing:.04em}

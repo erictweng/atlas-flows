@@ -37,6 +37,9 @@ VERDICTS = ("ok", "fixed", "flagged")
 
 
 def fingerprint(trace: dict) -> str:
+    """What the reviewer's verdict covers: the trace against the code. The `why` line is left out: it is grounded
+    by its own quote (verify.py) or marked inferred, and adding one must not undo a verdict."""
+    trace = {k: v for k, v in trace.items() if k != "why"}
     return hashlib.sha256(json.dumps(trace, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
 
 

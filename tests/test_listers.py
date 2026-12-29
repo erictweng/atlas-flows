@@ -15,6 +15,7 @@ import unittest
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import make_groups  # noqa: E402
+import list_entries  # noqa: E402
 
 FILES = {
     "app/api/things/route.ts": "import x from 'y';\n\nexport async function GET() {\n  return 1;\n}\n\n/** Adds a thing. */\nexport async function POST(r: Request) {\n  return 2;\n}\n",
@@ -92,3 +93,70 @@ class ListEntriesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunScriptsTest(unittest.TestCase):
+    """--scripts lists the files a person runs directly."""
+
+    def test_python_guards_and_node_files(self):
+        repo = pathlib.Path(tempfile.mkdtemp()) / "repo"
+        files = {
+            "tools/build.py": '"""Build the thing.\n\nMore."""\nimport sys\n\n\ndef helper():\n    pass\n\n\ndef main():\n    helper()\n\n\nif __name__ == "__main__":\n    main()\n',
+            "tools/lib.py": "def shared():\n    return 1\n",
+            "tools/quick.py": 'if __name__ == "__main__":\n    print(1)\n',
+            "checks/check.mjs": '// Check a built page.\n//   node check.mjs <file>\nimport { helper } from "./util.mjs";\nhelper();\n',
+            "checks/util.mjs": "export const helper = () => 1;\n",
+        }
+        for name, text in files.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+        out = repo.parent / "flows"
+        run = subprocess.run([sys.executable, str(SCRIPTS / "list_entries.py"), "--repo", str(repo), "--out", str(out), "--scripts", "tools", "--scripts", "checks"],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        entries = {e["id"]: e for e in json.loads((out / "entries.json").read_text())}
+        self.assertEqual(sorted(entries), ["node checks/check.mjs", "python tools/build.py", "python tools/quick.py"])  # lib.py and the imported util.mjs are not run
+        self.assertEqual((entries["python tools/build.py"]["line"], entries["python tools/build.py"]["doc"], entries["python tools/build.py"]["handler"]), (11, "Build the thing.", "main"))
+        self.assertEqual(entries["python tools/quick.py"]["line"], 1)  # no main(): the guard itself
+        self.assertEqual((entries["node checks/check.mjs"]["line"], entries["node checks/check.mjs"]["doc"]), (3, "Check a built page."))
+
+
+class ArgparseCliTest(unittest.TestCase):
+    """--cli also lists argparse subcommands, including ones made in a loop, at their dispatch branch."""
+
+    def test_add_parser_and_loops(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "scripts").mkdir()
+            (root / "scripts/tool.py").write_text(
+                "import argparse\n"
+                "def main():\n"
+                "    p = argparse.ArgumentParser()\n"
+                "    sub = p.add_subparsers(dest='cmd')\n"
+                "    sub.add_parser('plan')\n"
+                "    for name in ('step', 'confirm'):\n"
+                "        sub.add_parser(name)\n"
+                "    a = p.parse_args()\n"
+                "    if a.cmd == 'plan':\n"
+                "        return 1\n"
+                "    if a.cmd in ('step', 'confirm'):\n"
+                "        return 2\n")
+            found = {e["id"]: e for e in list_entries.cli_commands(root / "scripts/tool.py", root)}
+        self.assertEqual(set(found), {"python scripts/tool.py plan", "python scripts/tool.py step", "python scripts/tool.py confirm"})
+        self.assertEqual(found["python scripts/tool.py plan"]["line"], 9)
+        self.assertEqual(found["python scripts/tool.py step"]["line"], 11)
+
+
+class McpToolsTest(unittest.TestCase):
+    """--mcp lists the tools an MCP server registers."""
+
+    def test_go_and_python(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "tools.go").write_text('func reg(s *mcp.Server) {\n\tmcp.AddTool(s, &mcp.Tool{Name: "muse_chat", Description: x},\n\t\th)\n}\n')
+            (root / "srv.py").write_text("@mcp.tool()\ndef search(q):\n    \"\"\"Search it.\"\"\"\n")
+            go = list_entries.mcp_tools(root / "tools.go", root)
+            py = list_entries.mcp_tools(root / "srv.py", root)
+        self.assertEqual([(e["id"], e["line"]) for e in go], [("MCP muse_chat", 2)])
+        self.assertEqual([(e["id"], e["doc"]) for e in py], [("MCP search", "Search it.")])

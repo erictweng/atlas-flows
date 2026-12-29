@@ -16,7 +16,9 @@ const shortPath = (path) => path.split("/").slice(-2).join("/");
 
 // Where a flow's steps and ends sit on the map.
 const outsideByName = new Map(D.nodes.filter((n) => n.kind === "external").map((n) => [n.name, n.id]));
-const stepBox = (step) => (N.has(fileId(step.file)) ? fileId(step.file) : step.layer === "database" && N.has("db") ? "db" : null);
+// A planned step (a proposal, not built) names its box and has no code; a real step names a file:line.
+const stepBox = (step) => (step.box ? (N.has(step.box) ? step.box : null) : N.has(fileId(step.file)) ? fileId(step.file) : step.layer === "database" && N.has("db") ? "db" : null);
+const stepWhere = (s) => (s.planned ? `planned · ${s.assumed ? "assumed" : esc(s.source || "")}` : s.contract ? "the API's contract" : `${esc(shortPath(s.file))}:${s.line}`);
 const endBoxes = (trace) => [...(trace.ends.tables || []).map((t) => "t:" + t.name), ...(trace.ends.outside || []).map((o) => outsideByName.get(o.name))].filter((id) => id && N.has(id));
 const flowBoxes = (trace) => [...new Set([...trace.steps.map(stepBox).filter(Boolean), ...endBoxes(trace)])];
 // Outlines for matches, and step numbers for the flow being played. Called after every repaint.
@@ -27,10 +29,21 @@ function markFound() {
     el.classList.toggle("found", found.has(id)); el.classList.toggle("now", id === now); el.classList.toggle("end", ends.has(id) && !numbers.has(id));
     if (numbers.has(id)) { const list = numbers.get(id); el.dataset.flow = list.length > 4 ? `${list[0]} … ${list[list.length - 1]}  (${list.length} steps)` : list.join(" · "); } else if (ends.has(id)) el.dataset.flow = "ends here"; else delete el.dataset.flow;
   }
+  markPlanned(); // real boxes a proposal will call: a "used by" marker
   if (window.tlPaint) window.tlPaint(false); // the time-lapse keeps its boxes hidden or ghosted after any repaint
 }
 
 // Open every box on the way down to these ids, then move the camera so they are in view.
+// The part of the screen the panel leaves free: it sits on the right, or along the bottom for a plan's overview.
+function freeView() {
+  const on = codeBox.classList.contains("on"), low = on && codeBox.classList.contains("low");
+  return { vw: innerWidth - (on && !low ? codeBox.offsetWidth + 24 : 0), vh: innerHeight - 130 - (low ? codeBox.offsetHeight + 46 : 0), top: low ? 90 : 60 };
+}
+function boundsOf(ids) {
+  const boxes = ids.map((id) => pos.get(id)).filter(Boolean); if (!boxes.length) return null;
+  const x0 = Math.min(...boxes.map((r) => r.x)), y0 = Math.min(...boxes.map((r) => r.y));
+  return { x: x0, y: y0, w: Math.max(...boxes.map((r) => r.x + r.w)) - x0, h: Math.max(...boxes.map((r) => r.y + r.h)) - y0 };
+}
 async function reveal(ids, select) {
   ids = ids.filter((id) => N.has(id)); if (!ids.length) return;
   await settle();
@@ -38,12 +51,10 @@ async function reveal(ids, select) {
   sel = select && N.has(select) ? select : null;
   document.getElementById("hint").style.opacity = 0;
   await refresh(); markFound();
-  const boxes = ids.map((id) => pos.get(id)).filter(Boolean); if (!boxes.length) return;
-  const x0 = Math.min(...boxes.map((r) => r.x)), y0 = Math.min(...boxes.map((r) => r.y));
-  const x1 = Math.max(...boxes.map((r) => r.x + r.w)), y1 = Math.max(...boxes.map((r) => r.y + r.h));
-  const room = codeBox.classList.contains("on") ? codeBox.offsetWidth + 24 : 0, vw = innerWidth - room, vh = innerHeight - 130;
-  const k = Math.max(0.2, Math.min(1.05, (vw - 160) / (x1 - x0), (vh - 160) / (y1 - y0)));
-  cam = { k, x: vw / 2 - ((x0 + x1) / 2) * k, y: 60 + vh / 2 - ((y0 + y1) / 2) * k };
+  const b = boundsOf(ids); if (!b) return;
+  const { vw, vh, top } = freeView(), pad = codeBox.classList.contains("low") && codeBox.classList.contains("on") ? 70 : 160;
+  const k = Math.max(0.2, Math.min(1.05, (vw - pad) / b.w, (vh - pad) / b.h));
+  cam = { k, x: vw / 2 - (b.x + b.w / 2) * k, y: top + vh / 2 - (b.y + b.h / 2) * k };
   applyCam(true);
 }
 
@@ -81,7 +92,9 @@ const marked = (text, query) => {
 };
 const snippet = (line, query) => { const t = line.trim(), at = t.toLowerCase().indexOf(query), from = Math.max(0, at - 40); return (from ? "…" : "") + t.slice(from, from + 110); };
 const row = (html, action) => { results.push(action); return `<button type="button" role="option" data-i="${results.length - 1}">${html}</button>`; };
-const flowRow = (t, query) => row(`<b>${marked(t.title, query)}</b>${t.level === "full" ? '<i class="full">Full trace</i>' : ""}${t.review?.verdict === "flagged" ? ' <i class="flag">Flagged</i>' : ""}<small class="mono">${esc(t.entries.join("  +  "))}</small><small>${esc(t.sentence)}</small>`, { flow: t.id });
+// A real flow's why, under its title: an inferred one says so, so it never passes for one the repo states.
+const whyRow = (t) => (!t.planned && t.why?.text ? `<small class="why${t.why.inferred ? " inf" : ""}">${esc(t.why.text)}${t.why.inferred ? ' <i class="inf">inferred</i>' : ""}</small>` : "");
+const flowRow = (t, query) => row(`<b>${marked(t.title, query)}</b>${t.planned ? '<i class="plan">Planned</i>' : ""}${t.level === "full" && !t.planned ? '<i class="full">Full trace</i>' : ""}${t.review?.verdict === "flagged" ? ' <i class="flag">Flagged</i>' : ""}${whyRow(t)}<small class="mono">${esc(t.entries.join("  +  "))}</small><small>${esc(t.sentence)}</small>`, { flow: t.id });
 
 function showResults() {
   const text = findIn.value, query = text.trim().toLowerCase(), r = runSearch(text);
@@ -164,6 +177,7 @@ function neighbours(id) {
 }
 // The code pane: a whole file, or the few lines saved with a flow when the file isn't on the map.
 function showCode(lines, first, at, query) {
+  codeBox.classList.toggle("nocode", !lines);
   if (!lines) { codeB.innerHTML = ""; codeB.style.display = "none"; return; }
   codeB.innerHTML = lines.map((text, i) => `<div${first + i === at ? ' class="at"' : ""}><u>${first + i}</u>${query && text.toLowerCase().includes(query) ? marked(text, query) : esc(text)}</div>`).join("");
   codeB.style.display = "";
@@ -171,18 +185,21 @@ function showCode(lines, first, at, query) {
   codeB.scrollTop = 0; if (target) target.scrollIntoView({ block: "center" });
 }
 function codeAt(spot, query) {
+  if (spot.planned) { showPlan(spot); return; }
+  if (spot.contract) { showCode(null); return; } // known from the API's contract only: there is no code of ours to show
   const source = srcData?.[spot.file]?.t;
   if (source) showCode(source.split("\n"), 1, spot.line, query); else if (spot.near) showCode(spot.near.lines, spot.near.from, spot.line); else showCode(null);
 }
 const flowsThrough = (id) => TRACES.filter((t) => flowBoxes(t).some((box) => chains.get(box).includes(id)));
 function showInfo(id, line, query) {
   const n = N.get(id), near = neighbours(id), through = flowsThrough(id);
-  codeBox.dataset.id = id; codeBox.classList.remove("flow"); codeN.innerHTML = "";
+  codeBox.classList.remove("ov", "low"); codeBox.dataset.id = id; codeBox.classList.remove("flow"); codeN.innerHTML = "";
   codeT.textContent = n.kind === "file" ? n.path : n.name;
   const chips = (ids) => ids.slice(0, 14).map((x) => `<button type="button" data-go="${esc(x)}" title="${esc(N.get(x).path || pathOf(x))}">${esc(N.get(x).name)}</button>`).join("") + (ids.length > 14 ? `<span>+${ids.length - 14} more</span>` : "");
   const refs = [].concat(n.ref || []).map((ref) => { const [path, no] = ref.split(":"); return N.has(fileId(path)) ? `<button type="button" class="ref" data-go="${esc(fileId(path))}" data-line="${+no}">Open ${esc(shortPath(path))}, line ${+no}</button>` : ""; }).join("");
-  let html = `<p class="w">${esc(KIND[n.kind] || "Box")} · ${esc(pathOf(n.parent))}${n.kind === "file" ? ` · ${kilo(n.lines)} lines` : ""}</p>`;
+  let html = `<p class="w">${esc(n.proposal ? (n.kind === "system" ? "Proposal" : "Planned part") : KIND[n.kind] || "Box")} · ${esc(pathOf(n.parent))}${n.kind === "file" ? ` · ${kilo(n.lines)} lines` : ""}</p>`;
   if (n.summary) html += `<p>${esc(n.summary)}</p>`;
+  html += proposalInfo(id);
   if (refs) html += `<div class="c">${refs}</div>`;
   if (through.length) html += `<div class="c"><span class="l">Flows</span>${through.slice(0, 10).map((t) => `<button type="button" class="play" data-play="${esc(t.id)}" title="${esc(t.sentence)}">${esc(t.title)}</button>`).join("")}${through.length > 10 ? `<span>+${through.length - 10} more</span>` : ""}</div>`;
   if (near.uses.length) html += `<div class="c"><span class="l">Uses</span>${chips(near.uses)}</div>`;
@@ -196,38 +213,85 @@ function showInfo(id, line, query) {
 
 // Play one flow: number its boxes on the map, list its steps, show the code of the current step.
 async function playFlow(trace, at = 0) {
-  flow = trace; flowAt = at; found = new Set(flowBoxes(trace));
+  flow = trace; flowAt = at; found = new Set(flowBoxes(trace)); dataOpen = false; detailsOpen = false; whyShown = false;
   await loadSource(); showFlow();
   await reveal([...found], null);
   flash("The numbers on the map are the steps, start to end. Press Next or the right arrow to walk through. Esc closes the flow.");
 }
+// A real flow's why: the purpose in one line. Quoted from the repo: a "from file:line" control shows the words and
+// opens that line. Worked out by the tracer: a dashed "inferred" tag, never a source, so it can't pass for a quote.
+const VERDICT = { ok: "Checked", fixed: "Fixed", flagged: "Flagged" };
+let detailsOpen = false, whyShown = false;
+const whySpot = (why) => { const s = String(why?.source || ""), at = s.lastIndexOf(":"); return at > 0 ? { file: s.slice(0, at), line: +s.slice(at + 1) } : null; };
+function whyLine(t) {
+  const w = t.why; if (t.planned || !w?.text) return "";
+  const spot = !w.inferred && whySpot(w);
+  if (!spot) return `<p class="why inf">${esc(w.text)}<span class="who as" title="${esc(w.inferred || "")}">inferred</span></p>`;
+  return `<p class="why q">${esc(w.text)}<button type="button" class="src" data-why="1" title="${esc(w.quote || "")}">from ${esc(spot.file)}:${spot.line}</button></p>`
+    + (whyShown ? `<q class="wq">${esc(w.quote || "")}</q>` : "");
+}
+// Pressing the source: its quoted words under the why line, and its line in the code pane. A file the map doesn't
+// carry (a doc such as SKILL.md) shows the lines saved with the why (`near`) if any, else the quote alone.
+function showWhy() {
+  const spot = whySpot(flow?.why); if (!spot) return;
+  whyShown = true;
+  if (!codeM.querySelector("q.wq")) codeM.querySelector("p.why")?.insertAdjacentHTML("afterend", `<q class="wq">${esc(flow.why.quote || "")}</q>`);
+  codeAt({ ...spot, near: flow.why.near });
+  const shown = !!codeB.querySelector("div.at");
+  codeN.querySelector("span").innerHTML = `Why: <code>${esc(shortPath(spot.file))}:${spot.line}</code>${shown ? "" : " · not on the map, so its code isn't here"}`;
+}
 function showFlow() {
   const t = flow, step = t.steps[flowAt];
-  codeBox.dataset.id = ""; codeBox.classList.add("flow", "on");
+  codeBox.classList.remove("ov", "low"); codeBox.dataset.id = ""; codeBox.classList.add("flow", "on");
   codeT.textContent = t.title;
-  let html = `<p class="w mono">${esc(t.entries.join("  +  "))}${t.level === "full" ? " · full trace" : ""}</p><p>${esc(t.sentence)}</p>`;
-  if (t.review) html += `<p class="rv ${esc(t.review.verdict)}"><b>${REVIEWED[t.review.verdict] || "Reviewed"}</b>${t.review.note ? `: ${esc(t.review.note)}` : ""}</p>`;
-  html += `<ol class="steps">${t.steps.map((s, i) => `<li data-step="${i}"${i === flowAt ? ' class="cur"' : ""}><b>${i + 1}</b><span><i>${LAYER[s.layer] || esc(s.layer)}</i>${esc(s.does)}<small>${esc(shortPath(s.file))}:${s.line}${stepBox(s) ? "" : " · not a box on the map"}</small></span></li>`).join("")}</ol>`;
+  const rich = isRich(t), why = t.why, sample = rich && planOf(t.proposal)?.sample;
+  let html = rich
+    ? `<p class="w">Planned flow · not built</p>` + (why?.text ? `<p class="why">${why.user ? `<span class="who">${esc(why.user)}</span>` : ""}${esc(why.text)}${why.assumed ? `<span class="who as" title="${esc(why.assumed)}">assumed</span>` : ""}</p>` : `<p>${esc(t.sentence)}</p>`)
+      + (sample?.name ? `<p class="smp">Sample: ${esc(sample.name)}.${sample.note ? ` ${esc(sample.note)}` : ""}</p>` : "")
+    : t.planned
+    ? `<p class="w">Planned flow · proposal ${esc(t.proposal)} · not built${t.entries.some((e) => !e.startsWith("planned:")) ? ` · uses <span class="mono">${esc(t.entries.join("  +  "))}</span>` : ""}</p><p>${esc(t.sentence)}</p>`
+    : `<p class="w mono">${t.review ? `<span class="vb ${esc(t.review.verdict)}" title="${esc(REVIEWED[t.review.verdict] || "Reviewed")}">${VERDICT[t.review.verdict] || "Reviewed"}</span>` : ""}${esc(t.entries.join("  +  "))}${t.level === "full" ? " · full trace" : ""}</p>${whyLine(t)}<p>${esc(t.sentence)}</p>`;
+  // a real flow keeps its review note with the other details (its verdict badge stays in the line above)
+  const real = !t.planned, review = t.review ? `<p class="rv ${esc(t.review.verdict)}"><b>${REVIEWED[t.review.verdict] || "Reviewed"}</b>${t.review.note ? `: ${esc(t.review.note)}` : ""}</p>` : "";
+  if (!real) html += review;
+  // a step that is not current is its number, layer and sentence, nothing more (a real flow: the file:line and
+  // the like show on the current step only)
+  html += `<ol class="steps${rich ? " rich" : ""}">${t.steps.map((s, i) => `<li data-step="${i}"${i === flowAt ? ' class="cur"' : ""}><b>${i + 1}</b><span><i>${LAYER[s.layer] || esc(s.layer)}</i>${esc(s.does)}${rich || (real && i !== flowAt) ? "" : `<small>${stepWhere(s)}${stepBox(s) ? "" : " · not a box on the map"}</small>`}${stepData(s, i === flowAt)}</span></li>`).join("")}</ol>`;
+  let ends = "";
   const tables = (t.ends.tables || []).map((x) => (N.has("t:" + x.name) ? `<button type="button" data-go="t:${esc(x.name)}">${esc(x.name)} · ${esc(x.how)}</button>` : `<span>${esc(x.name)} · ${esc(x.how)}</span>`)).join("");
-  if (tables) html += `<div class="c"><span class="l">Tables</span>${tables}</div>`;
-  for (const o of t.ends.outside || []) html += `<div class="c"><span class="l">Outside</span><span class="t"><b>${esc(o.name)}</b>: ${esc(o.how || "")}</span></div>`;
-  html += `<div class="c"><span class="l">Returns</span><span class="t">${esc(t.ends.returns)}</span></div>`;
-  if (t.level === "full") {
-    html += `<div class="more"><p><span class="l">Follows</span>${esc(t.data || "")}</p>`;
-    html += `<p><span class="l">The test says</span>${esc(t.contract?.says || "")}${t.contract?.file ? ` <code>${esc(shortPath(t.contract.file))}:${t.contract.line}</code>` : ""}</p>`;
-    html += `<p><span class="l">If it goes wrong</span><b>${esc(t.failure.question)}</b> ${esc(t.failure.answer)} <button type="button" class="ref" data-spot="failure">${esc(shortPath(t.failure.file))}, line ${t.failure.line}</button></p>`;
-    if (t.skipped?.length) html += `<p><span class="l">Walked past</span>${t.skipped.map(esc).join("; ")}</p>`;
-    html += `</div>`;
+  if (tables) ends += `<div class="c"><span class="l">Tables</span>${tables}</div>`;
+  for (const o of t.ends.outside || []) ends += `<div class="c"><span class="l">Outside</span><span class="t"><b>${esc(o.name)}</b>: ${esc(o.how || "")}</span></div>`;
+  if (!rich || dataOpen) ends += `<div class="c"><span class="l">Returns</span><span class="t">${esc(t.ends.returns)}</span></div>`;
+  if (t.level === "full" && t.failure) {
+    ends += `<div class="more"><p><span class="l">Follows</span>${esc(t.data || "")}</p>`;
+    ends += `<p><span class="l">The test says</span>${esc(t.contract?.says || "")}${t.contract?.file ? ` <code>${esc(shortPath(t.contract.file))}:${t.contract.line}</code>` : ""}</p>`;
+    ends += `<p><span class="l">If it goes wrong</span><b>${esc(t.failure.question)}</b> ${esc(t.failure.answer)} <button type="button" class="ref" data-spot="failure">${esc(shortPath(t.failure.file))}, line ${t.failure.line}</button></p>`;
+    if (t.skipped?.length) ends += `<p><span class="l">Walked past</span>${t.skipped.map(esc).join("; ")}</p>`;
+    ends += `</div>`;
   }
+  // a real flow: ends, tables, services, the review note, the test and the failure fold behind one "Show details",
+  // which stays as set while the reader steps
+  html += real ? `<button type="button" class="fold dets" data-details="1" aria-expanded="${detailsOpen}">${detailsOpen ? "Hide details" : "Show details"}</button>`
+    + (detailsOpen ? `<div class="det">${review}${ends}</div>` : "") : ends;
   codeM.innerHTML = html;
-  codeN.innerHTML = `<button type="button" data-nav="-1"${flowAt ? "" : " disabled"}>← Back</button><span>Step ${flowAt + 1} of ${t.steps.length} · <code>${esc(shortPath(step.file))}:${step.line}</code></span><button type="button" data-whole="1">Whole flow</button><button type="button" data-nav="1"${flowAt < t.steps.length - 1 ? "" : " disabled"}>Next →</button>`;
+  codeN.innerHTML = `<button type="button" data-nav="-1"${flowAt ? "" : " disabled"}>← Back</button><span>Step ${flowAt + 1} of ${t.steps.length} · ${step.planned ? "planned: no code yet" : step.contract ? "from the API's contract" : `<code>${esc(shortPath(step.file))}:${step.line}</code>`}</span><button type="button" data-whole="1">Whole flow</button><button type="button" data-nav="1"${flowAt < t.steps.length - 1 ? "" : " disabled"}>Next →</button>`;
   codeAt(step);
-  const current = codeM.querySelector("li.cur"); if (current) codeM.scrollTop = Math.max(0, current.offsetTop - codeM.offsetTop - 60);
+  const current = codeM.querySelector("li.cur");
+  if (current) { const top = current.offsetTop - codeM.offsetTop; codeM.scrollTop = !t.planned && top + current.offsetHeight + 8 <= codeM.clientHeight ? 0 : Math.max(0, top - 60); } // a real flow keeps its why in view while the step fits below it
 }
 // Bring the current step's box to the middle of the free part of the screen, close enough to read.
+// The whole flow stays in view when it is still readable at that size; else this step with the one before it,
+// which may shrink further so the reader sees where the data came from.
+const READABLE = 0.7, PAIR = 0.4;
 function focusBox(id) {
   const r = id && pos.get(id); if (!r) return;
-  const vw = innerWidth - codeBox.offsetWidth - 24, vh = innerHeight - 130, k = Math.min(1.05, Math.max(cam.k, 0.8, Math.min(1.05, (vw - 200) / r.w > 1.05 ? 0.8 : 0)));
+  const { vw, vh } = freeView(), last = flow && flowAt ? stepBox(flow.steps[flowAt - 1]) : null;
+  for (const [ids, least] of [[[...found], READABLE], [last && last !== id ? [last, id] : null, PAIR]]) {
+    const b = ids && ids.includes(id) && boundsOf(ids); if (!b) continue;
+    const fit = Math.min(1.05, (vw - 120) / b.w, (vh - 120) / b.h); if (fit < least) continue;
+    cam = { k: fit, x: vw / 2 - (b.x + b.w / 2) * fit, y: 60 + vh / 2 - (b.y + b.h / 2) * fit }; applyCam(true); return;
+  }
+  const k = Math.min(1.05, Math.max(cam.k, 0.8, Math.min(1.05, (vw - 200) / r.w > 1.05 ? 0.8 : 0)));
   const fits = r.w * k < vw - 80 && r.h * k < vh - 80, zoom = fits ? k : Math.max(0.2, Math.min((vw - 80) / r.w, (vh - 80) / r.h));
   cam = { k: zoom, x: vw / 2 - (r.x + r.w / 2) * zoom, y: 60 + vh / 2 - (r.y + r.h / 2) * zoom }; applyCam(true);
 }
@@ -238,7 +302,10 @@ codeN.addEventListener("click", (ev) => {
   if (el.dataset.whole) reveal([...found], null); else goStep(flowAt + +el.dataset.nav);
 });
 codeM.addEventListener("click", async (ev) => {
-  const stepEl = ev.target.closest("li[data-step]"); if (stepEl) { goStep(+stepEl.dataset.step); return; }
+  if (ev.target.closest("button[data-fold]")) { dataOpen = !dataOpen; showFlow(); return; } // "Show data": stays as set while the reader steps
+  if (ev.target.closest("button[data-details]")) { detailsOpen = !detailsOpen; const top = codeM.scrollTop; showFlow(); codeM.scrollTop = detailsOpen ? codeM.scrollHeight : top; return; } // "Show details": the same
+  if (ev.target.closest("button[data-why]")) { showWhy(); return; }
+  const stepEl = ev.target.closest("li[data-step]"); if (stepEl) { if (ev.target.closest(".dat") && +stepEl.dataset.step === flowAt) return; goStep(+stepEl.dataset.step); return; }
   const el = ev.target.closest("button"); if (!el) return;
   if (el.dataset.play) { playFlow(TRACES.find((t) => t.id === el.dataset.play)); return; }
   if (el.dataset.spot) { const spot = flow[el.dataset.spot]; codeAt(spot); codeN.querySelector("span").innerHTML = `<code>${esc(shortPath(spot.file))}:${spot.line}</code>`; return; }

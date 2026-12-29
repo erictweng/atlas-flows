@@ -129,7 +129,7 @@ if (TL_DATA) {
     for (const id of order) {
       const rs = (kids.get(id) || []).filter((c) => TL.vis.has(c)).map((c) => fitted.get(c) || pos.get(c)).filter(Boolean);
       const el = els.get(id); if (!rs.length || !el) continue;
-      const x = Math.min(...rs.map((r) => r.x)) - 20, y = Math.min(...rs.map((r) => r.y)) - 50;
+      const x = Math.min(...rs.map((r) => r.x)) - 20, y = Math.min(...rs.map((r) => r.y)) - headTop(id); // the header room fit.js gave it
       const r = { x, y, w: Math.max(...rs.map((r) => r.x + r.w)) + 20 - x, h: Math.max(...rs.map((r) => r.y + r.h)) + 20 - y };
       fitted.set(id, r);
       // A box that was hidden takes its size at once: no sliding in from an older size.
