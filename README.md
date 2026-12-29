@@ -119,6 +119,9 @@ cd checks && npm install && npx playwright install chromium && node check-map.mj
 | `scripts/run_workers.py`     | Runs tracers and reviewers in parallel, biggest first, with timings            |
 | `scripts/atlas_areas.py`     | Big repos: Atlas model from a skeleton plus one worker per area, checked merge |
 | `scripts/build_map.py`       | Patches Atlas, builds the map, writes the single-file HTML                     |
+| `scripts/symbols.py`         | Tags each step with the function it sits in (Python `ast`, the TypeScript parser), and graphify's id for it |
+| `scripts/ts_symbols.mjs`     | The TypeScript half of `symbols.py` (needs `cd checks && npm install`)         |
+| `scripts/uncovered.py`       | What the map misses: unplaced files with a suggested box, new folders, busy functions no flow passes through |
 | `scripts/fold_pg_schema.py`  | Folds a `pg_dump` schema into plain `CREATE TABLE`s so Atlas shows real tables |
 | `templates/BRIEF.md`         | The tracer brief: method, JSON format, rules                                   |
 | `templates/REVIEW.md`        | The reviewer brief: what to check in each trace                                |
@@ -136,6 +139,24 @@ files. `atlas_areas.py split` lists each area's files and writes the brief; one 
 its groups and notes and runs `atlas_areas.py check <area>`; `atlas_areas.py merge` builds everything
 together, checks again (two areas' globs can only fight over a file once both are in) and writes
 `model.json`.
+
+## With a graphify graph
+
+[graphify](https://pypi.org/project/graphifyy/) indexes every function in a repo for free (`graphify update .`, no
+LLM). Atlas doesn't need it, but uses it when `<repo>/graphify-out/graph.json` is there (or `--graph <file>`):
+
+- `build_map.py` tags every traced step with the function it sits in: `symbol` ("Handler.do_POST", "Home.submit",
+  or "(module)"), `symbol_id` (graphify's id, empty when graphify has no node, e.g. a handler inside a React
+  component), and `symbol_conf` (`exact` from a parser, `nearest` for graphify's guess in languages with no parser
+  here). Without a graph the names are still found; only the ids are empty. `python scripts/symbols.py --repo ..
+  --flows .. --sample 30` prints the counts and a random sample to check by hand.
+- `python scripts/uncovered.py --atlas ../atlas --repo ../myapp --flows ../myapp-flows [--since <commit>]` lists
+  files no box claims (as Atlas decides, with a box to paste in for each folder), folders that are new since a
+  commit, and functions called from more than 3 other files (tests left out) that no traced step sits in or calls.
+  It never edits the model.
+
+A refresh can reuse the entry-point options: every `list_entries.py` run saves them in `<flows>/atlas.config.json`,
+and `list_entries.py --repo .. --out .. --again` runs with them.
 
 ## A trace
 

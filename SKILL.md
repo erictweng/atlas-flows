@@ -74,6 +74,8 @@ Router `route.ts` handlers and `page.tsx` pages (`--next`), Python `http.server`
 the front-end lines that call it; a `fetch()` with `method: "X"` counts only for X. **Pass `--openapi` when there is one**: the script stops if a
 route in the schema was missed, which is the "nothing left out" check. Read the summary: routes with no
 caller are findings in themselves. Other frameworks: add a lister; don't hand-type entries.
+A refresh reuses the options: each run saves them in `<flows>/atlas.config.json`, and `--again` (with only `--repo`
+and `--out`) runs with them.
 
 ### 3. Group them
 ```bash
@@ -140,6 +142,10 @@ timeline and its diffs (use it when the recipient must not get history). Groups 
 are left out and listed, never shipped half-checked; `--require-review` also leaves out groups
 without a review. The flow panel shows each trace's verdict ("Checked/Corrected/Flagged by a second
 reader") and the Flows list marks flagged ones. Ship both files when the owner is still deciding.
+
+With a graphify graph (`<repo>/graphify-out/graph.json`, or `--graph`), every step also gets `symbol`, `symbol_id`
+and `symbol_conf` (the function it sits in; see `scripts/symbols.py`). Before a refresh, `scripts/uncovered.py` lists
+files no box claims (with a box to paste in), folders new since a commit, and busy functions no flow passes through.
 
 ### 6b. Time-lapse (optional)
 Add `--timelapse` to `build_map.py`: a **Time-lapse** button plays the repo growing, one step per

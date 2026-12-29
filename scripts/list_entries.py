@@ -19,8 +19,13 @@ Usage:
                          [--next <app dir>] [--http-server <file> ...] [--npm-scripts]
                          [--web <dir> ...] [--openapi <openapi.json>]
 
+  python list_entries.py --repo <repo> --out <flows dir> --again     # a refresh: the options the last run used
+
 Writes <flows dir>/entries.json. With --openapi, every route in the schema must be found (and nothing
 extra), or the script stops: that is the check that no entry point was missed.
+
+Every run saves its options (all but --repo and --out; they are paths inside the repo) under "list_entries" in
+<flows dir>/atlas.config.json, so a refresh can reuse them with --again instead of retyping them.
 """
 
 from __future__ import annotations
@@ -345,6 +350,10 @@ def callers(entries: list[dict], web_dirs: list[pathlib.Path], root: pathlib.Pat
                                       if literal.search(text) and mine(text) and not typed_other.search(text) and same_method(i)]
 
 
+# The options a refresh reuses (--again); --repo and --out are where, not what.
+SAVED = ("api", "cli", "web", "next", "http_server", "scripts", "mcp", "npm_scripts", "npm_skip", "openapi")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--repo", required=True, type=pathlib.Path)
@@ -359,7 +368,21 @@ def main() -> None:
     ap.add_argument("--npm-scripts", action="store_true", help="package.json scripts that run a repo file")
     ap.add_argument("--npm-skip", default=r"^(test|lint|typecheck)", help="regex of script names to leave out")
     ap.add_argument("--openapi", help="openapi.json to cross-check the routes against")
+    ap.add_argument("--again", action="store_true", help="reuse the options the last run saved in <out>/atlas.config.json")
     args = ap.parse_args()
+    config_path = args.out / "atlas.config.json"
+    config = json.loads(config_path.read_text()) if config_path.exists() else {}
+    if args.again:
+        if any(getattr(args, key) != ap.get_default(key) for key in SAVED):
+            sys.exit("--again reuses the saved options: give it only --repo and --out")
+        if "list_entries" not in config:
+            sys.exit(f"--again: no saved options in {config_path} (run once with the options first)")
+        for key in SAVED:
+            setattr(args, key, config["list_entries"].get(key, ap.get_default(key)))
+        print("options from " + str(config_path) + ": " + " ".join(
+            f"--{k.replace('_', '-')}" + ("" if v is True else f" {v}") for k in SAVED
+            for v in (getattr(args, k) if isinstance(getattr(args, k), list) else [getattr(args, k)])
+            if v not in (False, None) and getattr(args, k) != ap.get_default(k)))
     root = args.repo.resolve()
     entries: list[dict] = []
     for folder in args.api:
@@ -396,6 +419,8 @@ def main() -> None:
             sys.exit(f"routes don't match the OpenAPI schema. missing: {sorted(want - have)} extra: {sorted(have - want)}")
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "entries.json").write_text(json.dumps(unique, indent=1))
+    config["list_entries"] = {key: getattr(args, key) for key in SAVED}
+    config_path.write_text(json.dumps(config, indent=1) + "\n")
     routes = [e for e in unique if e["kind"] == "route"]
     pages = [e for e in unique if e["kind"] == "page"]
     print(f"{len(unique)} entry points: {len(routes)} routes, " + (f"{len(pages)} pages, " if pages else "")

@@ -49,7 +49,9 @@ await shot("1-top");
 const target = await page.evaluate(() => DATA.nodes.find((n) => n.kind === "file" && n.lines > 30) || DATA.nodes.find((n) => n.kind === "file"));
 await page.keyboard.press("/");
 await input.fill(target.name.split("/").pop());
-const row = list.locator("button", { hasText: target.path }).first();
+// The file's own row (its path alone in a <small>), not a flow row whose command merely contains the name (e.g. "python build.py").
+const exact = new RegExp(`^${target.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+const row = list.locator("button").filter({ has: page.locator("small", { hasText: exact }) }).first();
 await row.waitFor();
 await row.click();
 await page.waitForTimeout(1800);
