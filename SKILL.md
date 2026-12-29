@@ -147,6 +147,11 @@ With a graphify graph (`<repo>/graphify-out/graph.json`, or `--graph`), every st
 and `symbol_conf` (the function it sits in; see `scripts/symbols.py`). Before a refresh, `scripts/uncovered.py` lists
 files no box claims (with a box to paste in), folders new since a commit, and busy functions no flow passes through.
 
+**After code changes, before paying for any re-trace:** `python scripts/repoint.py --flows <flows> --repo <repo>
+--since <commit the traces were good at> --write`. Moved steps follow their lines (and keep their reviews); only the
+`broken` and `changed` steps in `<flows>/stale.json` need rereading. `scripts/hook.py install` runs it after each
+commit. Agents ask the map with `scripts/atlas_query.py` (`flow`, `touches`, `step`, `who-calls`, `uncovered`).
+
 ### 6b. Time-lapse (optional)
 Add `--timelapse` to `build_map.py`: a **Time-lapse** button plays the repo growing, one step per
 first-parent commit (one per merged PR), on today's map. Boxes appear with their first file; recent work

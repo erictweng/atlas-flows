@@ -116,6 +116,12 @@ class PythonSymbolsTest(unittest.TestCase):
         found = symbols.python_enclosing(self.repo, "app.py", list(lines.values()))
         return {key: ".".join(found[line][0]) or symbols.MODULE for key, line in lines.items()}
 
+    def test_ranges(self):
+        found = symbols.python_enclosing(self.repo, "app.py", [PY_LINES["inner body"], PY_LINES["after inner"], 1])
+        self.assertEqual(found[PY_LINES["inner body"]][1:], (12, 13))   # the inner def's own lines
+        self.assertEqual(found[PY_LINES["after inner"]][1:], (11, 16))  # run(): def line to last line
+        self.assertEqual(found[1], ([], 0, 0))
+
     def test_innermost_function_with_exact_ranges(self):
         self.assertEqual(self.names(PY_LINES), {
             "import": "(module)", "limit": "(module)", "helper body": "helper",
@@ -144,7 +150,7 @@ class TypeScriptSymbolsTest(unittest.TestCase):
             "memo body": "Card",                # memo(function Card() {...}) is one scope, not two
             "import": "(module)",
         })
-        self.assertEqual(found[TSX_LINES["arrow const body"]][1], 15)  # the scope's start line, for the graph join
+        self.assertEqual(found[TSX_LINES["arrow const body"]][1:], (15, 17))  # the scope's first and last line
 
 
 GRAPH = {"built_at_commit": "abc", "nodes": [

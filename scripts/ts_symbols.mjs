@@ -2,7 +2,7 @@
 // The function each line of a TypeScript/JavaScript file sits in, from the TypeScript parser (used by symbols.py).
 //
 // stdin:  {"root": "<repo>", "files": {"<path>": [<line>, ...]}}
-// stdout: {"<path>": {"<line>": {"path": ["Home", "submit"], "start": 1124}}}   path [] = module level
+// stdout: {"<path>": {"<line>": {"path": ["Home", "submit"], "start": 1124, "end": 1190}}}   path [] = module level
 //         {"<path>": {"error": "..."}} when a file can't be read.
 //
 // A scope is named when it has a name the code gives it: a function, class, method, accessor or constructor, or a
@@ -79,7 +79,7 @@ for (const [file, lines] of Object.entries(input.files)) {
   for (const line of lines) {
     let best = null;
     for (const s of scopes) if (s[0] <= line && line <= s[1] && (!best || s[2].length > best[2].length)) best = s;
-    answer[line] = best ? { path: best[2], start: best[0] } : { path: [], start: 0 };
+    answer[line] = best ? { path: best[2], start: best[0], end: best[1] } : { path: [], start: 0, end: 0 };
   }
   out[file] = answer;
 }

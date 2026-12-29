@@ -111,7 +111,8 @@ def python_scopes(text: str) -> list[tuple[int, int, list[str]]]:
     return scopes
 
 
-def python_enclosing(repo: pathlib.Path, file: str, lines: list[int]) -> dict[int, tuple[list[str], int]]:
+def python_enclosing(repo: pathlib.Path, file: str, lines: list[int]) -> dict[int, tuple[list[str], int, int]]:
+    """line -> (names from the outside in, the def's line, its last line); ([], 0, 0) at module level."""
     try:
         scopes = python_scopes((repo / file).read_text())
     except (OSError, SyntaxError, ValueError):
@@ -120,11 +121,11 @@ def python_enclosing(repo: pathlib.Path, file: str, lines: list[int]) -> dict[in
     for line in lines:
         inside = [s for s in scopes if s[0] <= line <= s[1]]
         best = max(inside, key=lambda s: len(s[2]), default=None)
-        answer[line] = (best[2], best[3]) if best else ([], 0)
+        answer[line] = (best[2], best[3], best[1]) if best else ([], 0, 0)
     return answer
 
 
-def ts_enclosing(repo: pathlib.Path, wanted: dict[str, list[int]]) -> dict[str, dict[int, tuple[list[str], int]]] | None:
+def ts_enclosing(repo: pathlib.Path, wanted: dict[str, list[int]]) -> dict[str, dict[int, tuple[list[str], int, int]]] | None:
     """Every wanted file's lines through ts_symbols.mjs; None when node or the TypeScript parser isn't there."""
     if not wanted:
         return {}
@@ -135,8 +136,22 @@ def ts_enclosing(repo: pathlib.Path, wanted: dict[str, list[int]]) -> dict[str, 
             return None
         sys.exit(f"ts_symbols.mjs failed:\n{run.stderr[-2000:]}")
     found = json.loads(run.stdout)
-    return {file: {int(line): (spot["path"], spot["start"]) for line, spot in answer.items() if line != "error"}
+    return {file: {int(line): (spot["path"], spot["start"], spot.get("end", spot["start"])) for line, spot in answer.items() if line != "error"}
             for file, answer in found.items() if "error" not in answer}
+
+
+def enclosing(repo: pathlib.Path, wanted: dict[str, list[int]]) -> dict[str, dict[int, tuple[list[str], int, int]]]:
+    """For each file's lines: (names from the outside in, the scope's first line, its last line), from a parser.
+    Files with no parser here (or no TypeScript parser installed) are left out."""
+    found = {f: python_enclosing(repo, f, ls) for f, ls in wanted.items() if PY.search(f)}
+    ts = {f: ls for f, ls in wanted.items() if TS.search(f)}
+    ts_found = ts_enclosing(repo, ts)
+    if ts_found is None:
+        print("symbols: no TypeScript parser (cd checks && npm install); TypeScript steps use graphify's nearest symbol",
+              file=sys.stderr)
+    else:
+        found.update(ts_found)
+    return found
 
 
 # ---------------------------------------------------------------- tagging
@@ -162,13 +177,7 @@ def tag(traces: list[dict], repo: pathlib.Path, graph: dict | None) -> dict:
             py.setdefault(step["file"], set()).add(step["line"])
         elif TS.search(step["file"]):
             ts.setdefault(step["file"], set()).add(step["line"])
-    found: dict[str, dict[int, tuple[list[str], int]]] = {f: python_enclosing(repo, f, sorted(ls)) for f, ls in py.items()}
-    ts_found = ts_enclosing(repo, {f: sorted(ls) for f, ls in ts.items()})
-    if ts_found is None:
-        print("symbols: no TypeScript parser (cd checks && npm install); TypeScript steps use graphify's nearest symbol",
-              file=sys.stderr)
-    else:
-        found.update(ts_found)
+    found = enclosing(repo, {f: sorted(ls) for f, ls in {**py, **ts}.items()})
     counts = {"steps": 0, "code steps": 0, "tagged": 0, "with id": 0, "nearest": 0, "module": 0}
     for _, step in code_steps(traces):
         counts["steps"] += 1
@@ -179,7 +188,7 @@ def tag(traces: list[dict], repo: pathlib.Path, graph: dict | None) -> dict:
         if PY.search(file) or TS.search(file):
             counts["code steps"] += 1
         if parsed is not None:
-            chain, start = parsed
+            chain, start, _ = parsed
             step["symbol"] = ".".join(chain) if chain else MODULE
             step["symbol_id"] = index.id_for(file, chain[-1], start) if chain else ""
             step["symbol_conf"] = "exact"
