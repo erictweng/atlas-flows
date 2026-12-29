@@ -234,6 +234,23 @@ class RepointTest(Fixture):
         r = rows[("go", "step 1")]
         self.assertEqual((r["status"], r["file"], r["line"]), ("re-pointed", "moved.py", 7))  # the second one, by offset
 
+    def test_a_why_quote_follows_its_line(self):
+        (self.repo / "README.md").write_text("# App\n\nGraders need fast feedback on submitted code.\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "readme")
+        since = git(self.repo, "rev-parse", "HEAD")
+        data = json.loads((self.flows / "g.json").read_text())
+        data["traces"][0]["why"] = {"text": "Graders need fast feedback.", "source": "README.md:3",
+                                    "quote": "Graders need fast feedback on submitted code."}
+        (self.flows / "g.json").write_text(json.dumps(data))
+        (self.repo / "README.md").write_text("# App\n\nIntro.\n\nGraders need fast feedback on submitted code.\n")
+        git(self.repo, "commit", "-qam", "intro")
+        self.run_script("repoint.py", "--flows", str(self.flows), "--repo", str(self.repo), "--since", since, "--write")
+        why = json.loads((self.flows / "g.json").read_text())["traces"][0]["why"]
+        self.assertEqual(why["source"], "README.md:5")
+        rows, _ = self.stale()
+        self.assertNotIn("changed", rows[("grade", "why")])  # a quote isn't a claim about the code
+
     def test_nothing_moved(self):
         run = self.run_script("repoint.py", "--flows", str(self.flows), "--repo", str(self.repo), "--since", self.v1)
         self.assertEqual(run.returncode, 0, run.stderr)

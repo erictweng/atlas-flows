@@ -151,6 +151,9 @@ files no box claims (with a box to paste in), folders new since a commit, and bu
 --since <commit the traces were good at> --write`. Moved steps follow their lines (and keep their reviews); only the
 `broken` and `changed` steps in `<flows>/stale.json` need rereading. `scripts/hook.py install` runs it after each
 commit. Agents ask the map with `scripts/atlas_query.py` (`flow`, `touches`, `step`, `who-calls`, `uncovered`).
+Then `run_workers.py --patch` rewrites only the broken and changed steps (a worker per 4 traces, a reviewer per
+batch); it beats re-tracing when a change is local. A coding agent changing traced code follows
+`<flows>/AGENTS-traces.md` and passes `check_traces.py --base origin/main` before its PR.
 
 ### 6b. Time-lapse (optional)
 Add `--timelapse` to `build_map.py`: a **Time-lapse** button plays the repo growing, one step per

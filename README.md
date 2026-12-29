@@ -124,6 +124,9 @@ cd checks && npm install && npx playwright install chromium && node check-map.mj
 | `scripts/uncovered.py`       | What the map misses: unplaced files with a suggested box, new folders, busy functions no flow passes through |
 | `scripts/atlas_query.py`     | Questions for agents, answered in under 4,000 characters: `flow`, `touches`, `step`, `who-calls`, `uncovered` |
 | `scripts/repoint.py`         | After the code changes: moved steps follow their lines for free; the rest are listed as broken or changed |
+| `scripts/patch.py`           | Patch runs: a worker rewrites only the stale steps of a trace, a reviewer checks just those (`run_workers.py --patch`) |
+| `scripts/check_traces.py`    | The same-PR rule's check: fails when a branch leaves a trace it touches with a broken or unreread step |
+| `scripts/calltree.py`        | graphify's calls for each entry point, which `make_brief.py` puts in the tracer brief |
 | `scripts/hook.py`            | Installs a post-commit hook that runs `repoint.py --write` and `verify.py` (nothing paid, nothing posted) |
 | `scripts/fold_pg_schema.py`  | Folds a `pg_dump` schema into plain `CREATE TABLE`s so Atlas shows real tables |
 | `templates/BRIEF.md`         | The tracer brief: method, JSON format, rules                                   |
@@ -180,6 +183,27 @@ the trace's review when every step in it only moved. What's left is written to `
 longer be true). Those are the only ones that need a person, the coding agent that made the change, or a worker.
 `hook.py install --repo .. --flows ..` runs this after every commit; it remembers where it got to in
 `<flows>/atlas.config.json`.
+
+The steps left over don't need a whole group traced again. A **patch run** gives a worker only those steps of one
+trace, the step on either side, and the diff around them, then a reviewer checks just that trace:
+
+```bash
+python scripts/run_workers.py --flows ../myapp-flows --repo ../myapp --patch --launcher '<as for tracers>'
+```
+
+A worker can also answer "this flow changed shape" (`rewalk`), which leaves the trace for a full tracer. Measured on
+a Quest Coder replay (Dec 21 traces, Dec 26 code: 8 changed steps in 4 traces), a patch run cost 16% of the tokens
+(20% of the cost) of tracing and reviewing the same 3 groups again. On a change that rewrote most traced functions
+(this repo's own map across M1 to M3: 47 of 164 steps stale), it cost 62% of the tokens (55% of the cost): patch
+runs pay off when a change is local.
+
+**Same-PR rule.** Better still, the coding agent that changes the code fixes the traces in its own PR: it already
+knows why the code changed. `make_brief.py` writes `<flows>/AGENTS-traces.md`, the rule to paste into the repo's
+`AGENTS.md` or `CLAUDE.md`; `check_traces.py --base origin/main` is its check (`--markdown` prints the PR section),
+and `hook.py install --pre-push` runs it before each push.
+
+With a graphify graph, `make_brief.py` also writes `<flows>/calls/<group>.md` (each entry point's plain calls, 3
+levels down) and tells tracers to confirm those and spend their reading on the hops graphify can't see.
 
 A refresh can reuse the entry-point options: every `list_entries.py` run saves them in `<flows>/atlas.config.json`,
 and `list_entries.py --repo .. --out .. --again` runs with them.

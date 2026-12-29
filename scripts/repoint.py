@@ -75,6 +75,11 @@ def spots(traces_by_group: dict[str, list[dict]]):
             failure = trace.get("failure")
             if isinstance(failure, dict) and failure.get("file") and isinstance(failure.get("line"), int) and squash(failure.get("text", "")):
                 yield group, trace, "failure", failure
+            why = trace.get("why")
+            source = re.fullmatch(r"(.+):(\d+)", str(why.get("source", ""))) if isinstance(why, dict) else None
+            if source and squash(why.get("quote", "")):
+                # its quote follows its line like a step's text does (a doc moves too); written back as "source"
+                yield group, trace, "why", {"file": source.group(1), "line": int(source.group(2)), "text": why["quote"]}
 
 
 class Code:
@@ -238,7 +243,7 @@ def run(flows: pathlib.Path, repo: pathlib.Path, since: str | None, write: bool)
                 row["status"] = "confirmed"
             else:
                 row.update(status="re-pointed", file=new[0], line=new[1], moved_from=f"{file}:{line}")
-        if since and old_scope is not None:
+        if since and old_scope is not None and where != "why":  # a why is a quote, not a claim about the code
             row_changed = edited(code, spot, old_scope, new, scopes_now)
             if row_changed:
                 row["changed"] = row_changed
@@ -260,6 +265,9 @@ def run(flows: pathlib.Path, repo: pathlib.Path, since: str | None, write: bool)
                 if not rows:
                     continue
                 for r in rows:
+                    if r["where"] == "why":
+                        trace["why"]["source"] = f"{r['file']}:{r['line']}"
+                        continue
                     spot = trace["failure"] if r["where"] == "failure" else trace["steps"][int(r["where"].split()[1]) - 1]
                     spot["file"], spot["line"] = r["file"], r["line"]
                 if trace["id"] in current and (group, trace["id"]) not in broken_traces:
@@ -281,6 +289,11 @@ def run(flows: pathlib.Path, repo: pathlib.Path, since: str | None, write: bool)
         if old.get("changed") and row and spot and not row.get("changed") and row["status"] != "broken" \
                 and old.get("does") == digest(spot.get("does", "")):
             row["changed"] = old["changed"] + ("" if old["changed"].endswith("(an earlier run)") else " (an earlier run)")
+        # Reread by a person or the PR's agent (check_traces.py --reread) and still true: not flagged again for the
+        # same edit, as long as the step's words are the ones that were reread.
+        if old.get("reread") and row and spot and row["status"] != "broken" and old.get("does") == digest(spot.get("does", "")):
+            row.pop("changed", None)
+            row.update(reread=old["reread"], does=old["does"])
     for row in results:
         if row.get("changed"):
             row["does"] = digest(spot_of[(row["trace"], row["where"])].get("does", ""))
@@ -290,7 +303,7 @@ def run(flows: pathlib.Path, repo: pathlib.Path, since: str | None, write: bool)
     counts["changed"] = sum(bool(r.get("changed")) for r in results)
     need = sorted({r["group"] for r in results if r["status"] == "broken" or r.get("changed")})
     report = {"at": head, "since": since, "written": write, "counts": counts, "patch": need,
-              "steps": [r for r in results if r["status"] != "confirmed" or r.get("changed")]}
+              "steps": [r for r in results if r["status"] != "confirmed" or r.get("changed") or r.get("reread")]}
     (flows / "stale.json").write_text(json.dumps(report, indent=1) + "\n")
     config_path = flows / "atlas.config.json"
     # The traces are good at HEAD when nothing is broken, and every move is saved. After a --write, the re-pointed

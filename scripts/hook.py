@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """A git post-commit hook that keeps a map's traces pointing at the right lines. Free: no LLM, posts nothing.
 
-Usage: python hook.py install   --repo <repo> --flows <flows>
-       python hook.py uninstall --repo <repo>
-       python hook.py status    --repo <repo>
+Usage: python hook.py install   --repo <repo> --flows <flows> [--pre-push [--base origin/main]]
+       python hook.py uninstall --repo <repo> [--pre-push]
+       python hook.py status    --repo <repo> [--pre-push]
+
+--pre-push installs the same-PR rule's check instead (check_traces.py): a push stops when a trace the branch touches
+has a broken, unsaved or unreread changed step.
 
 After each commit the hook runs, in the background so the commit isn't held up:
   repoint.py --write   moved steps follow their lines (and keep their reviews); stale.json lists what's left
@@ -33,12 +36,21 @@ def git(repo: pathlib.Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True).stdout.strip()
 
 
-def hook_file(repo: pathlib.Path) -> pathlib.Path:
+def hook_file(repo: pathlib.Path, name: str = "post-commit") -> pathlib.Path:
     custom = git(repo, "config", "core.hooksPath")
     if custom:
         folder = pathlib.Path(custom).expanduser()
-        return (folder if folder.is_absolute() else repo / folder) / "post-commit"
-    return pathlib.Path(git(repo, "rev-parse", "--absolute-git-dir")) / "hooks" / "post-commit"
+        return (folder if folder.is_absolute() else repo / folder) / name
+    return pathlib.Path(git(repo, "rev-parse", "--absolute-git-dir")) / "hooks" / name
+
+
+def push_block(repo: pathlib.Path, flows: pathlib.Path, base: str) -> str:
+    py, q = shlex.quote(sys.executable), shlex.quote
+    check = f"{py} {q(str(HERE / 'check_traces.py'))} --flows {q(str(flows))} --repo {q(str(repo))} --base \"${{ATLAS_BASE:-{base}}}\""
+    return "\n".join([
+        BEGIN,
+        f'{check} || {{ echo "atlas-flows: fix the traces above before pushing (git push --no-verify skips this)" >&2; exit 1; }}',
+        END, ""])
 
 
 def block(repo: pathlib.Path, flows: pathlib.Path) -> str:
@@ -68,9 +80,13 @@ def main() -> None:
     ap.add_argument("action", choices=["install", "uninstall", "status"])
     ap.add_argument("--repo", required=True, type=pathlib.Path)
     ap.add_argument("--flows", type=pathlib.Path)
+    ap.add_argument("--pre-push", action="store_true",
+                    help="the same-PR rule instead: a pre-push hook that runs check_traces.py and stops the push when a "
+                         "trace the branch touches has a step to fix")
+    ap.add_argument("--base", default="origin/main", help="--pre-push: what the branch is compared with")
     args = ap.parse_args()
     repo = args.repo.resolve()
-    path = hook_file(repo)
+    path = hook_file(repo, "pre-push" if args.pre_push else "post-commit")
     text = path.read_text() if path.exists() else ""
     if args.action == "status":
         print(f"{path}: {'installed' if BEGIN in text else 'not installed'}")
@@ -88,7 +104,8 @@ def main() -> None:
     new_file = not path.exists()
     path.parent.mkdir(parents=True, exist_ok=True)
     body = rest if rest.strip() else "#!/bin/sh\n"
-    path.write_text(body.rstrip("\n") + "\n" + block(repo, args.flows.resolve()))
+    new_block = push_block(repo, args.flows.resolve(), args.base) if args.pre_push else block(repo, args.flows.resolve())
+    path.write_text(body.rstrip("\n") + "\n" + new_block)
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     try:
         rel = path.resolve().relative_to(repo)
@@ -102,8 +119,12 @@ def main() -> None:
         if entry not in (exclude.read_text().split("\n") if exclude.exists() else []):
             with exclude.open("a") as f:
                 f.write(entry + "\n")
-    print(f"installed in {path}: after each commit, repoint.py --write and verify.py run in the background "
-          f"(logs and stale.json in {args.flows.resolve()}); nothing paid, nothing posted")
+    if args.pre_push:
+        print(f"installed in {path}: each push runs check_traces.py against {args.base} and stops when a touched trace "
+              f"has a step to fix; nothing paid, nothing posted")
+    else:
+        print(f"installed in {path}: after each commit, repoint.py --write and verify.py run in the background "
+              f"(logs and stale.json in {args.flows.resolve()}); nothing paid, nothing posted")
 
 
 if __name__ == "__main__":
