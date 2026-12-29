@@ -535,7 +535,18 @@ await page.evaluate(() => window.__atlasFit.reset()); await page.waitForTimeout(
 const fitTop = await fitProblems();
 const opened = await page.evaluate(() => window.__atlasFit.openAll()); await page.waitForTimeout(1200);
 const fitOpen = await fitProblems();
+// The all-open picture shows the whole map: fit it to the window first (the map's own Fit), then check every box is in view.
+if (await page.locator("#fit").count()) { await page.locator("#fit").click(); await page.waitForTimeout(900); }
+const outside = await page.evaluate(() => {
+  document.getAnimations().forEach((a) => a.finish());
+  return [...document.querySelectorAll(".n")].filter((el) => {
+    const r = el.getBoundingClientRect();
+    return r.width && (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1);
+  }).map((el) => el.dataset.id);
+});
 await shot("7-all-open");
+check("the all-open picture shows the whole map", outside.length === 0,
+      outside.length ? `${outside.length} boxes out of view, e.g. ${outside.slice(0, 3).join(", ")}` : "");
 check("words fit inside their boxes, and arrow labels sit clear of boxes", fitTop.length + fitOpen.length === 0,
       `first view: ${fitTop.length}, all ${opened} boxes open: ${fitOpen.length}` + (fitTop.length + fitOpen.length ? "; " + [...fitTop, ...fitOpen].slice(0, 4).join("; ") : ""));
 await page.evaluate(() => window.__atlasFit.reset());

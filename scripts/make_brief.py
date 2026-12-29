@@ -4,7 +4,8 @@ Usage:
   python make_brief.py --repo <repo> --flows <flows dir> --app "a web app called X" [--notes notes.md]
 
 Writes <flows dir>/BRIEF.md (tracers) and <flows dir>/REVIEW.md (reviewers, the second reader of each
-group) from templates/. --notes adds project facts the workers need (which store is production, where
+group) from templates/, PATCH.md / PATCH-REVIEW.md for patch runs (run_workers.py --patch), and
+AGENTS-traces.md: the same-PR rule, to paste into the repo's AGENTS.md or CLAUDE.md. --notes adds project facts the workers need (which store is production, where
 SQL functions live, what the login gate is), as a Markdown file.
 """
 
@@ -32,8 +33,8 @@ def main() -> None:
     run = lambda script: f"{shlex.quote(args.python)} {shlex.quote(str(HERE / script))} {where}"  # noqa: E731
     notes = "## About this codebase\n\n" + args.notes.read_text().strip() if args.notes else ""
     values = {"{APP}": args.app, "{REPO}": str(repo), "{FLOWS}": str(flows), "{VERIFY}": run("verify.py"),
-              "{REVIEW}": run("review.py"), "{PROJECT_NOTES}": notes}
-    for name in ("BRIEF.md", "REVIEW.md"):
+              "{REVIEW}": run("review.py"), "{PATCH}": run("patch.py"), "{SCRIPTS}": str(HERE), "{PROJECT_NOTES}": notes}
+    for name in ("BRIEF.md", "REVIEW.md", "PATCH.md", "PATCH-REVIEW.md", "AGENTS-traces.md"):
         text = (HERE.parent / "templates" / name).read_text()
         for key, value in values.items():
             text = text.replace(key, value)
