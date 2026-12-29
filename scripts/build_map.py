@@ -154,6 +154,27 @@ def load_flows(flows: pathlib.Path, repo: pathlib.Path, require_review: bool = F
     return traces
 
 
+def tag_symbols(traces: list[dict], repo: pathlib.Path, graph_path: pathlib.Path | None) -> None:
+    """Each step's function (symbols.py), with graphify's id for it when a graph is there. The page ignores the
+    fields; the query tools read them."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import symbols  # noqa: E402
+
+    path = graph_path or repo / "graphify-out/graph.json"
+    graph = symbols.load_graph(path)
+    if graph_path and not graph:
+        sys.exit(f"--graph {graph_path}: no such file")
+    note = ""
+    if graph:
+        head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        built = str(graph.get("built_at_commit") or "")
+        if built and head and not head.startswith(built) and not built.startswith(head):
+            note = f"; the graph was built at {built[:12]}, the repo is at {head[:12]}: ids may be off (run graphify update)"
+    counts = symbols.tag(traces, repo, graph)
+    print(f"symbols: {counts['tagged']} of {counts['code steps']} code steps tagged, {counts['with id']} with a graphify id"
+          + ("" if graph else " (no graph)") + note)
+
+
 def safe(script: str) -> str:
     return script.replace("</", "<\\/").replace("<!--", "<\\!--")
 
@@ -169,6 +190,7 @@ def main() -> None:
     ap.add_argument("--timelapse", action="store_true", help="add the time-lapse player: the whole history, one step per first-parent commit")
     ap.add_argument("--require-review", action="store_true", help="leave out groups whose traces lack a second reader's verdict (review.py)")
     ap.add_argument("--proposals", type=pathlib.Path, help="proposals.json from plan/proposal_build.py: planned boxes' details and planned flows")
+    ap.add_argument("--graph", type=pathlib.Path, help="graphify's graph.json, for symbol ids on steps (default: <repo>/graphify-out/graph.json if it exists)")
     args = ap.parse_args()
     tool, repo = args.atlas.resolve() / "skills/atlas", args.repo.resolve()
     patch_viewer(tool)
@@ -183,6 +205,8 @@ def main() -> None:
     print(build.stdout.split("\n")[0])
 
     traces = load_flows(args.flows.resolve(), repo, args.require_review) if args.flows else []
+    if traces:
+        tag_symbols(traces, repo, args.graph)
     page = (repo / ".atlas/atlas.html").read_text()
     if page.count(ELK_TAG) != 1 or page.count("const FLOWS=/*__FLOWS__*/null") != 1 or page.count("const TIMELINE=/*__TIMELINE__*/null") != 1 \
             or page.count("const PROPOSALS=/*__PROPOSALS__*/null") != 1:
