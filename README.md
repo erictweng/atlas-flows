@@ -122,6 +122,9 @@ cd checks && npm install && npx playwright install chromium && node check-map.mj
 | `scripts/symbols.py`         | Tags each step with the function it sits in (Python `ast`, the TypeScript parser), and graphify's id for it |
 | `scripts/ts_symbols.mjs`     | The TypeScript half of `symbols.py` (needs `cd checks && npm install`)         |
 | `scripts/uncovered.py`       | What the map misses: unplaced files with a suggested box, new folders, busy functions no flow passes through |
+| `scripts/atlas_query.py`     | Questions for agents, answered in under 4,000 characters: `flow`, `touches`, `step`, `who-calls`, `uncovered` |
+| `scripts/repoint.py`         | After the code changes: moved steps follow their lines for free; the rest are listed as broken or changed |
+| `scripts/hook.py`            | Installs a post-commit hook that runs `repoint.py --write` and `verify.py` (nothing paid, nothing posted) |
 | `scripts/fold_pg_schema.py`  | Folds a `pg_dump` schema into plain `CREATE TABLE`s so Atlas shows real tables |
 | `templates/BRIEF.md`         | The tracer brief: method, JSON format, rules                                   |
 | `templates/REVIEW.md`        | The reviewer brief: what to check in each trace                                |
@@ -154,6 +157,29 @@ LLM). Atlas doesn't need it, but uses it when `<repo>/graphify-out/graph.json` i
   files no box claims (as Atlas decides, with a box to paste in for each folder), folders that are new since a
   commit, and functions called from more than 3 other files (tests left out) that no traced step sits in or calls.
   It never edits the model.
+
+Agents can ask the map instead of reading it (`--repo`, `--graph` and `--atlas` are remembered after the first time):
+
+```bash
+python scripts/atlas_query.py --flows ../myapp-flows --repo ../myapp flow "how does submit work"
+python scripts/atlas_query.py --flows ../myapp-flows touches run_submission      # or a file, or file:line
+python scripts/atlas_query.py --flows ../myapp-flows step app/api/run/route.ts:64
+python scripts/atlas_query.py --flows ../myapp-flows who-calls execute_case --depth 3
+```
+
+Each step shows how sure it is: `confirmed` (its line is there), `re-pointed`, `changed` (the code around it was
+edited: reread it) or `broken`, and each flow its reviewer's verdict.
+
+## Keeping the traces current
+
+When the code changes, most steps only move. `repoint.py --since <commit the traces were good at> --write` follows
+each step's line through the diff, or finds it again inside the same function (also when the function moved to
+another file), and saves the new line. It only moves a step when exactly one place fits, never guesses, and keeps
+the trace's review when every step in it only moved. What's left is written to `<flows>/stale.json`: steps that are
+`broken` (their line is gone) and steps that are `changed` (their function was edited, so what they `do` may no
+longer be true). Those are the only ones that need a person, the coding agent that made the change, or a worker.
+`hook.py install --repo .. --flows ..` runs this after every commit; it remembers where it got to in
+`<flows>/atlas.config.json`.
 
 A refresh can reuse the entry-point options: every `list_entries.py` run saves them in `<flows>/atlas.config.json`,
 and `list_entries.py --repo .. --out .. --again` runs with them.
